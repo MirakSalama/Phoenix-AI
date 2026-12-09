@@ -1,5 +1,7 @@
 # Phoenix AI — Local chat on AMD XDNA 1
 
+[![CI on main](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml?query=branch%3Amain)
+
 **Local AI that puts every chip to work.**
 
 Phoenix AI is an experimental **local AI chat and voice app for Windows** built around the **first-generation AMD XDNA 1 NPU** in Ryzen AI Phoenix and Hawk Point laptops. It started as a way to put an overlooked, “orphaned” laptop NPU to work.
