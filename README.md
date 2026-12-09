@@ -40,3 +40,7 @@ In **Models & Tools → Manage Models**, use **Check for updates** to compare ch
 ## References
 
 See the [project and experiment references](REFERENCES.md) for upstream code, model cards and conversions, benchmark data, libraries, and services. The [Ryzen AI NPU Lab license](LICENSES/ryzenai-npu-lab.txt) and [portable third-party notices](scripts/portable/Third-party%20notices.md) record copyright and license information.
+
+## License
+
+The original software by Karim Salama is available under the [MIT license](LICENSE). Upstream code, model weights, and bundled dependencies retain their own licenses and notices. See the [Ryzen AI NPU Lab license](LICENSES/ryzenai-npu-lab.txt), [portable third-party notices](scripts/portable/Third-party%20notices.md), and [project references](REFERENCES.md).
