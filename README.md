@@ -1,5 +1,7 @@
 # Phoenix AI — Local chat on AMD XDNA 1
 
+[Browse experiments 001-167](EXPERIMENTS.md) | [XDNA First Gen Is Alive research wiki](https://github.com/MirakSalama/xdna-first-gen-is-alive)
+
 [![CI on main](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml?query=branch%3Amain)
 
 **Local AI that puts every chip to work.**
