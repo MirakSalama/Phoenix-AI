@@ -12,3 +12,7 @@ New full and compact packages include **PHOENIX-AI-LICENSE.txt**, **RYZENAI-NPU-
 - The app includes the Microsoft .NET and Windows App SDK runtimes.
 - [ZXing.Net](https://github.com/micjahn/ZXing.Net) generates QR codes locally. Its Apache-2.0 license is in **ZXing-LICENSE.txt**.
 - pypdf 6.21.4 extracts selectable PDF text locally. The distribution’s BSD-3-Clause license is included inside **experiments/attachment-pypdf.zip**.
+
+## Release verification
+
+The full build can also stage [Spotify Pedalboard](https://github.com/spotify/pedalboard#license) and [Phonemizer](https://github.com/bootphon/phonemizer), which are GPL-licensed upstream. The [espeakng-loader](https://github.com/thewh1teagle/espeakng-loader/blob/main/LICENSE) loader code and the eSpeak NG library have separate terms. Before redistributing a full or compact archive, verify the exact included builds, bundled notices, and applicable corresponding-source and redistribution obligations for these components. Check the exact model artifacts and their notices separately. Links in this file do not replace those checks.
