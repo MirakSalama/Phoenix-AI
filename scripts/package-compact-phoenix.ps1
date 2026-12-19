@@ -152,6 +152,10 @@ foreach ($component in @('XRT-LICENSE.txt', '.NET-LICENSE.TXT', '.NET-THIRD-PART
     Copy-Asset (Join-Path $runtimeSource $component) (Join-Path $app $component)
 }
 Copy-Asset (Join-Path $sources 'Third-party notices.md') (Join-Path $app 'Third-party notices.md')
+Copy-Asset (Join-Path $project 'LICENSE') (Join-Path $app 'PHOENIX-AI-LICENSE.txt')
+Copy-Asset (Join-Path $project 'LICENSES\ryzenai-npu-lab.txt') (Join-Path $app 'RYZENAI-NPU-LAB-LICENSE.txt')
+Copy-Asset (Join-Path $project 'LICENSES\llama.cpp-b12189-MIT.txt') (Join-Path $app 'LLAMA-CPP-LICENSE.txt')
+Copy-Asset (Join-Path $project 'LICENSES\kokoro-onnx-model-files-v1.0-MIT.txt') (Join-Path $app 'KOKORO-ONNX-LICENSE.txt')
 Set-Content -LiteralPath (Join-Path $app 'phoenix-compact.release') -Value 'Phoenix AI compact layout' -Encoding Ascii
 
 if ($refresh) {
