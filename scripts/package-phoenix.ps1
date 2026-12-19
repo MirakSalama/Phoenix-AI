@@ -171,6 +171,10 @@ Copy-Files (Join-Path $project 'apps\npu_dictate') (Join-Path $release 'apps\npu
 $downloadables = Join-Path $release 'Downloadables'
 Copy-Files $sources $downloadables @('Get-Model.cmd', 'Get-Model.ps1', 'Downloadables.md', 'Starter-Models.json')
 Copy-Files $sources $release @('Read me.md', 'Third-party notices.md')
+Copy-Item -LiteralPath (Join-Path $project 'LICENSE') -Destination (Join-Path $release 'PHOENIX-AI-LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $project 'LICENSES\ryzenai-npu-lab.txt') -Destination (Join-Path $release 'RYZENAI-NPU-LAB-LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $project 'LICENSES\llama.cpp-b12189-MIT.txt') -Destination (Join-Path $release 'LLAMA-CPP-LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $project 'LICENSES\kokoro-onnx-model-files-v1.0-MIT.txt') -Destination (Join-Path $release 'KOKORO-ONNX-LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $cache 'iron\xrt_sdk\xrt\license\LICENSE') -Destination (Join-Path $release 'XRT-LICENSE.txt')
 $net = Join-Path $cache 'nuget\microsoft.netcore.app.runtime.win-x64'
 $netPack = Get-ChildItem -LiteralPath $net -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
