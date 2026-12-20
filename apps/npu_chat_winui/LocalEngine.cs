@@ -15,6 +15,7 @@ internal sealed class LocalEngine
     private readonly Process process;
     private readonly int pid;
     private readonly string logSource;
+    internal int ProcessId => pid;
     private readonly Action<JsonElement> onEvent;
     private readonly Action<string> onExit;
     private string diagnostic = "";
@@ -65,12 +66,35 @@ internal sealed class LocalEngine
         internal JsonObject? LastPart;
     }
 
+    internal static bool CorePreview => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PHOENIX_CORE_HOME"));
+    internal static string? CoreHome
+    {
+        get
+        {
+            if (CorePreview) return Environment.GetEnvironmentVariable("PHOENIX_CORE_HOME");
+            string app = AppContext.BaseDirectory;
+            if (!File.Exists(Path.Combine(app, "phoenix-core-1.0")) ||
+                Environment.GetEnvironmentVariable("PHOENIX_CORE_DISABLE") == "1") return null;
+            return Path.GetFullPath(Path.Combine(app, "..", "..", "..", "..", "Phoenix Core"));
+        }
+    }
+    internal static bool CoreEnabled => CoreHome is not null;
+    internal bool UsesCore { get; }
+
     internal static string FindProject()
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
         {
             if (File.Exists(Path.Combine(directory.FullName, "experiments", "winui_bridge.py")))
                 return directory.FullName;
+        }
+        // An opt-in Core development build lives outside the installed portable app.
+        string? core = Environment.GetEnvironmentVariable("PHOENIX_CORE_HOME");
+        if (!string.IsNullOrWhiteSpace(core) && Path.IsPathFullyQualified(core))
+        {
+            string app = Path.GetFullPath(Path.Combine(core, "..", "Phoenix AI", "dist", "Phoenix-AI-Portable-win-x64", "App"));
+            if (IsPortable(app) && File.Exists(Path.Combine(app, "experiments", "winui_bridge.py")))
+                return app;
         }
         throw new DirectoryNotFoundException("Keep the WinUI build inside the NPU chat project.");
     }
@@ -118,7 +142,24 @@ internal sealed class LocalEngine
             LocalModel.Gemma => "gemma4_npu_chat.py",
             _ => "lfm_iron_chat.py"
         });
-        start.ArgumentList.Add(Path.Combine(project, "experiments", script));
+        string? coreHome = CoreHome;
+        if (!gguf && !voiceOnly && !string.IsNullOrWhiteSpace(coreHome))
+        {
+            string bridge = Path.Combine(coreHome, "winui.py");
+            if ((!builtIn && fusedScript is null) || !Path.IsPathFullyQualified(bridge) || !File.Exists(bridge))
+                throw new InvalidOperationException("Phoenix Core requires its local bridge and portable NPU runtime.");
+            start.ArgumentList.Add(bridge);
+            start.ArgumentList.Add(model switch
+            {
+                LocalModel.Lfm230 => "230m",
+                LocalModel.Lfm350 => "350m",
+                LocalModel.Lfm3 => "lfm3",
+                LocalModel.Gemma => "gemma4",
+                _ => throw new InvalidOperationException("No Phoenix Core adapter for this model.")
+            });
+            UsesCore = true;
+        }
+        else start.ArgumentList.Add(Path.Combine(project, "experiments", script));
         if (imported)
         {
             start.ArgumentList.Add("--model-file");
@@ -170,7 +211,7 @@ internal sealed class LocalEngine
             !File.Exists(python))
             return null;
         string checkpoint = Path.Combine(PortableRuntime.ModelRoot(project), CheckpointName(model));
-        if (!File.Exists(Path.Combine(checkpoint, "model.safetensors")))
+        if (!ModelLibrary.HasFile(Path.Combine(checkpoint, "model.safetensors")))
             return null;
         string script = model switch
         {
@@ -183,9 +224,9 @@ internal sealed class LocalEngine
             return File.Exists(Path.Combine(checkpoint, "verified-x8-npu1.json")) ? script : null;
         var programs = PortablePrograms(project, model);
         bool complete = File.Exists(Path.Combine(project, "experiments", script)) &&
-            File.Exists(Path.Combine(checkpoint, "tokenizer.json")) &&
-            (model == LocalModel.Lfm350 || File.Exists(Path.Combine(checkpoint, "config.json"))) &&
-            (model != LocalModel.Gemma || File.Exists(Path.Combine(checkpoint, "chat_template.jinja"))) &&
+            ModelLibrary.HasFile(Path.Combine(checkpoint, "tokenizer.json")) &&
+            (model == LocalModel.Lfm350 || ModelLibrary.HasFile(Path.Combine(checkpoint, "config.json"))) &&
+            (model != LocalModel.Gemma || ModelLibrary.HasFile(Path.Combine(checkpoint, "chat_template.jinja"))) &&
             new[] { 64, 256, 1024 }.All(tier => new[] { "head", "body" }.All(variant =>
                 File.Exists(Path.Combine(programs, $"decode-{tier}-{variant}.xclbin")) &&
                 File.Exists(Path.Combine(programs, $"decode-{tier}-{variant}.bin"))));
@@ -235,12 +276,13 @@ internal sealed class LocalEngine
             : GgufPath(project, model);
 
     internal static long ModelBytes(string project, LocalModel model, LocalBackend backend) =>
-        new FileInfo(WeightPath(project, model, backend)).Length;
+        ModelLibrary.ModelFile(WeightPath(project, model, backend))?.Length
+            ?? throw new FileNotFoundException("Model weights are unavailable.", WeightPath(project, model, backend));
 
     internal static bool HasGpuModel(string project, LocalModel model) =>
         File.Exists(LocalPython) &&
             File.Exists(Path.Combine(project, "cache", "llama-vulkan", "llama-server.exe")) &&
-            File.Exists(GgufPath(project, model));
+            ModelLibrary.HasFile(GgufPath(project, model));
 
     internal static async Task<GpuDevice[]> ProbeGpusAsync(string project, CancellationToken closing)
     {
@@ -282,11 +324,13 @@ internal sealed class LocalEngine
 
     internal static bool IsVerified(string project, LocalModel model)
     {
+        if (CoreEnabled && model == LocalModel.Lfm230)
+            return HasNpuRuntime && ModelLibrary.HasFile(WeightPath(project, model, LocalBackend.Npu));
         if (FusedScript(project, model, Environment.GetEnvironmentVariable("NPU_CHAT_PYTHON")) is not null)
             return true;
         if (IsPortable(project)) return false;
         string checkpoint = Path.Combine(PortableRuntime.ModelRoot(project), CheckpointName(model));
-        return File.Exists(IronPython(project)) && File.Exists(Path.Combine(checkpoint, "model.safetensors")) &&
+        return File.Exists(IronPython(project)) && ModelLibrary.HasFile(Path.Combine(checkpoint, "model.safetensors")) &&
             File.Exists(Path.Combine(checkpoint, "verified-npu1.json"));
     }
 
@@ -359,7 +403,15 @@ internal sealed class LocalEngine
             if (breathRequest != request || breath is not { } current) return;
             switch (message.GetProperty("kind").GetString())
             {
+                case "breath" when UsesCore && message.TryGetProperty("breath", out var forecast):
+                    breathPrompt = forecast.GetProperty("input").GetInt32();
+                    breath = new(current.Capacity, breathPrompt, false,
+                        forecast.GetProperty("reserved_reply").GetInt32(),
+                        forecast.GetProperty("worker").GetString(), forecast.GetProperty("mode").GetString(),
+                        forecast.GetProperty("action").GetString());
+                    break;
                 case "chunk" when message.TryGetProperty("text", out var text):
+                    if (current.Planned > 0) break; // Output already accounted for in the forecast.
                     int bytes = Encoding.UTF8.GetByteCount(text.GetString() ?? "");
                     breathBytes = message.TryGetProperty("replace", out var replace) && replace.ValueKind == JsonValueKind.True
                         ? bytes : breathBytes + bytes;
@@ -369,7 +421,11 @@ internal sealed class LocalEngine
                                   message.TryGetProperty("generated_tokens", out var generated) && generated.TryGetInt32(out int output):
                     int capacity = message.TryGetProperty("capacity", out var size) && size.TryGetInt32(out int actual) && actual > 0
                         ? actual : current.Capacity;
-                    breath = new(capacity, input + output, Estimated: false);
+                    string? detail = null;
+                    if (UsesCore && message.TryGetProperty("breath", out var report))
+                        detail = $"{report.GetProperty("uncached")} new · {report.GetProperty("cached")} cached · {output} generated · " +
+                            $"{report.GetProperty("elapsed_ms")} ms · {report.GetProperty("peak_worker_mib").GetDouble():N0} MiB peak";
+                    breath = new(capacity, input + output, false, 0, current.Worker, current.Mode, detail);
                     if (measuredPeak is null || breath.Level > measuredPeak.Level ||
                         breath.Level == measuredPeak.Level && breath.Percent >= measuredPeak.Percent) measuredPeak = breath;
                     break;
@@ -457,6 +513,7 @@ internal sealed class LocalEngine
                     {
                         TraceMessage(message.RootElement, "received");
                         ObserveBreath(message.RootElement);
+                        if (message.RootElement.GetProperty("kind").GetString() == "breath") continue;
                         if (!closing && HandleContinuation(message.RootElement, out var forwarded))
                             onEvent(forwarded);
                     }

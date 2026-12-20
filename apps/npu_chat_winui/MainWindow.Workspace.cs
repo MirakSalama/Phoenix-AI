@@ -168,7 +168,11 @@ public sealed partial class MainWindow
         }
         if (request.Action != WorkspaceAction.RunEntry)
         {
-            FinishReply(TurnWorkspace.Apply(request, SaveTurnWorkspace));
+            var turnWorkspace = TurnWorkspace;
+            var similarity = request.Action == WorkspaceAction.SearchKnowledge
+                ? DocumentSimilarity.ForProject(project, closing.Token) : null;
+            FinishReply(similarity is null ? turnWorkspace.Apply(request, SaveTurnWorkspace) :
+                await Task.Run(() => turnWorkspace.Apply(request, SaveTurnWorkspace, similarity), closing.Token));
             return;
         }
         if (request.Kind == WorkspaceEntryKind.McpDraft)
@@ -316,7 +320,7 @@ public sealed partial class MainWindow
         settingsOpen = true;
         try
         {
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || closing.IsCancellationRequested)
+            if (await ShowWorkspaceAsync(dialog) != ContentDialogResult.Primary || closing.IsCancellationRequested)
             {
                 if (!closing.IsCancellationRequested) FinishReply("MCP activation was cancelled.");
                 return;
@@ -404,7 +408,9 @@ public sealed partial class MainWindow
         if (localWorkspace.Memory.Count > 0 || localWorkspace.Knowledge.Count > 0 || selectedSkill is not null || rag)
         {
             SetPhase(Phase.PreparingTools, "Finding local context…");
-            turnContext = await Task.Run(() => localWorkspace.BuildContext(text, selectedSkill, rag || forceKnowledge, forceMemory, localReference), closing.Token);
+            var similarity = rag || forceKnowledge ? DocumentSimilarity.ForProject(project, closing.Token) : null;
+            turnContext = await Task.Run(() => localWorkspace.BuildContext(text, selectedSkill, rag || forceKnowledge,
+                forceMemory, localReference, similarity), closing.Token);
         }
         if (turnServer is not { } server) return;
         SetPhase(Phase.PreparingTools, $"Discovering tools on {server.Name}…");
@@ -498,7 +504,7 @@ public sealed partial class MainWindow
         settingsOpen = true;
         try
         {
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            if (await ShowWorkspaceAsync(dialog) != ContentDialogResult.Primary)
             {
                 toolResult = "The user declined the MCP tool call. Acknowledge that it did not run.";
                 return;
@@ -585,7 +591,7 @@ public sealed partial class MainWindow
         var resources = Application.Current.Resources;
         var dialog = new ContentDialog
         {
-            XamlRoot = Surface.XamlRoot, RequestedTheme = ElementTheme.Dark, Title = title,
+            RequestedTheme = ElementTheme.Default, Title = title,
             Style = (Style)resources["PhoenixDialog"],
             Content = content, CloseButtonText = "Close"
         };

@@ -35,8 +35,12 @@ public sealed partial class MainWindow
         int? used = ReplyWindowUsage(message);
         if (scheduledTurn is null)
         {
-            RememberBreath((secondaryTurn ? modelEngine : engine)?.MeasuredPeak);
-            RememberBreath(new(limit, used ?? input + output, Estimated: false));
+            var reported = new ContextBreath(limit, used ?? input + output, Estimated: false);
+            var peak = ContextBreath.Tightest([(secondaryTurn ? modelEngine : engine)?.MeasuredPeak, reported]);
+            RememberBreath(peak);
+            if (!secondaryTurn && gatekeeperLight.Active) SaveWorkerBreath(gatekeeperLight, peak);
+            int slot = Array.IndexOf(workerSlotOwners, manualWorker);
+            if (secondaryTurn && slot >= 0) SaveWorkerBreath(workerSlots[slot], peak);
         }
         if (activeLanProfile is not null) return;
         int? reasoning = TokenCount(message, "thinking_tokens") ?? ((thinking ?? ThinkingRequested) ? null : 0);
@@ -49,7 +53,7 @@ public sealed partial class MainWindow
     private void UpdateContextCapsule()
     {
         if (ContextCapsule is null) return;
-        int loaded = selectedModel == LocalModel.Lfm230 && activeBackend == LocalBackend.Npu
+        int loaded = !LocalEngine.CoreEnabled && selectedModel == LocalModel.Lfm230 && activeBackend == LocalBackend.Npu
             ? capacity : selectedCapacity;
         string loadedDevice = TurnDevice;
         if (warmScheduled is { Alive: true, Capacity: > 0 } worker)

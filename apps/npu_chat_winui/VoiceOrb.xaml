@@ -4,7 +4,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
     <Viewbox Stretch="Uniform">
-        <Grid Width="144" Height="144" RenderTransformOrigin="0.5,0.5">
+        <Grid Width="144" Height="144">
+        <Grid x:Name="OrbVisual" Width="144" Height="144" RenderTransformOrigin="0.5,0.5">
             <Grid.RenderTransform>
                 <CompositeTransform x:Name="FloatMotion" />
             </Grid.RenderTransform>
@@ -40,6 +41,34 @@
                     </Ellipse.Fill>
                 </Ellipse>
             </Grid>
+        </Grid>
+        <Canvas x:Name="PaperclipVisual" Width="144" Height="144" Visibility="Collapsed" RenderTransformOrigin="0.5,0.65">
+            <Canvas.RenderTransform><CompositeTransform x:Name="PaperclipMotion" /></Canvas.RenderTransform>
+            <Ellipse Canvas.Left="36" Canvas.Top="127" Width="78" Height="10" Fill="#35000000" />
+            <Path Stroke="#384652" StrokeThickness="14" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  Data="M99,103 L99,44 C99,16 50,16 50,44 L50,108 C50,135 88,135 88,108 L88,52 C88,36 65,36 65,52 L65,103" />
+            <Path StrokeThickness="8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  Data="M99,103 L99,44 C99,16 50,16 50,44 L50,108 C50,135 88,135 88,108 L88,52 C88,36 65,36 65,52 L65,103">
+                <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#FFFFFF" /><GradientStop Offset="0.45" Color="#B8C7D2" />
+                    <GradientStop Offset="1" Color="#E6EEF4" />
+                </LinearGradientBrush></Path.Stroke>
+            </Path>
+            <Canvas Canvas.Left="50" Canvas.Top="42" Width="52" Height="31" RenderTransformOrigin="0.5,0.5">
+                <Canvas.RenderTransform><ScaleTransform x:Name="PaperclipEyes" /></Canvas.RenderTransform>
+                <Ellipse Width="23" Height="29" Fill="White" Stroke="#263442" StrokeThickness="2" />
+                <Ellipse Canvas.Left="27" Width="23" Height="29" Fill="White" Stroke="#263442" StrokeThickness="2" />
+                <Ellipse Canvas.Left="9" Canvas.Top="9" Width="9" Height="13" Fill="#182532" />
+                <Ellipse Canvas.Left="35" Canvas.Top="9" Width="9" Height="13" Fill="#182532" />
+                <Ellipse Canvas.Left="11" Canvas.Top="10" Width="3" Height="4" Fill="White" />
+                <Ellipse Canvas.Left="37" Canvas.Top="10" Width="3" Height="4" Fill="White" />
+            </Canvas>
+            <Path Stroke="#263442" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  Data="M50,36 Q62,27 73,35 M78,35 Q91,25 103,34" />
+            <Ellipse Canvas.Left="68" Canvas.Top="82" Width="14" Height="4" Fill="#384652" RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform><ScaleTransform x:Name="PaperclipMouth" /></Ellipse.RenderTransform>
+            </Ellipse>
+        </Canvas>
         </Grid>
     </Viewbox>
 </UserControl>

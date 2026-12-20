@@ -26,11 +26,20 @@ public sealed partial class VoiceOrb : UserControl
     private IReadOnlyList<double> levels = [];
     private long playbackStart;
     private double smoothedLevel;
+    private bool paperclip;
 
     public VoiceOrb()
     {
         InitializeComponent();
         Unloaded += (_, _) => SetActive(false, mode);
+    }
+
+    internal void SetTheme(string theme)
+    {
+        paperclip = theme == "retro";
+        OrbVisual.Visibility = paperclip ? Visibility.Collapsed : Visibility.Visible;
+        PaperclipVisual.Visibility = paperclip ? Visibility.Visible : Visibility.Collapsed;
+        Draw(running ? drift.Elapsed.TotalSeconds : 0);
     }
 
     internal void SetActive(bool active, OrbMode state, IReadOnlyList<double>? playback = null, long started = 0, bool animate = true)
@@ -81,6 +90,14 @@ public sealed partial class VoiceOrb : UserControl
             color = Blend(SpeechColors[index], SpeechColors[(index + 1) % SpeechColors.Length], hue - index);
         }
         smoothedLevel += (energy - smoothedLevel) * 0.25;
+        if (paperclip)
+        {
+            PaperclipMotion.TranslateY = running ? -3 * Math.Sin(time * 2.4) : 0;
+            PaperclipMotion.Rotation = running && mode is OrbMode.Thinking or OrbMode.Cloud ? 4 * Math.Sin(time * 1.5) : 0;
+            PaperclipMouth.ScaleY = mode == OrbMode.Speaking ? 1 + smoothedLevel * 4 : 1;
+            PaperclipEyes.ScaleY = running && time % 4.2 > 4.05 ? 0.15 : 1;
+            return;
+        }
         FloatMotion.TranslateY = running ? -4.5 * Math.Sin(time * 2.4) : 0;
         FloatMotion.TranslateX = running ? 2.5 * Math.Sin(time * 1.6) : 0;
         PulseMotion.ScaleX = PulseMotion.ScaleY = 1 + 0.035 * Math.Sin(time * 2.9) + 0.10 * smoothedLevel;

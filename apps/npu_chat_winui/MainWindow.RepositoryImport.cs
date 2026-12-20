@@ -74,7 +74,7 @@ public sealed partial class MainWindow
             if (compact) SetCompact(false);
             settingsOpen = true;
             ContentDialogResult decision;
-            try { decision = await dialog.ShowAsync(); }
+            try { decision = await ShowWorkspaceAsync(dialog); }
             finally { settingsOpen = false; }
             if (closing.IsCancellationRequested) return;
             if (decision == ContentDialogResult.Primary)

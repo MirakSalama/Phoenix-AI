@@ -149,7 +149,7 @@ public sealed partial class MainWindow
             dialog.CloseButtonText = "Cancel";
             dialog.DefaultButton = delete ? ContentDialogButton.Close : ContentDialogButton.Primary;
             title.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(title.Text);
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || closing.IsCancellationRequested) return;
+            if (await ShowWorkspaceAsync(dialog) != ContentDialogResult.Primary || closing.IsCancellationRequested) return;
             if (delete)
             {
                 chatStore.Delete(chat.Id);

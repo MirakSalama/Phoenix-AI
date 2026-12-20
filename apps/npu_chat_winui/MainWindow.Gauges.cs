@@ -43,16 +43,6 @@ public sealed partial class MainWindow
             gauges[backend] = (capsule, percent, used, available);
         }
         monitorTimer.Tick += async (_, _) => await RefreshDeviceGaugesAsync();
-        monitorTimer.Start();
-    }
-
-    private async void ToggleBioMonitor_Click(object sender, RoutedEventArgs args)
-    {
-        bool visible = BioMonitorToggle.IsChecked == true;
-        BioMonitorPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        ToolTipService.SetToolTip(BioMonitorToggle, visible ? "Hide Phoenix Bio Mon" : "Show Phoenix Bio Mon");
-        UpdateWorkerPanel();
-        if (visible) await RefreshDeviceGaugesAsync();
     }
 
     private void StopDeviceMonitor()
@@ -64,17 +54,20 @@ public sealed partial class MainWindow
 
     private async Task RefreshDeviceGaugesAsync()
     {
-        if (readingDevices || !startupComplete || compact || HiddenInTray ||
-            BioMonitorPanel.Visibility == Visibility.Collapsed) return;
+        if (readingDevices || !startupComplete || !BioMonitorVisible) return;
         readingDevices = true;
         try
         {
             var sample = await Task.Run(monitor.Read);
-            if (closing.IsCancellationRequested || HiddenInTray) return;
+            if (!BioMonitorVisible) return;
             Update(LocalBackend.Cpu, "CPU", sample.Cpu);
             Update(LocalBackend.Npu, "NPU", sample.Accelerators.GetValueOrDefault(DeviceMonitor.NpuKey));
             Update(LocalBackend.Integrated, "iGPU", GpuReading(LocalBackend.Integrated));
-            Update(LocalBackend.Discrete, "dGPU", GpuReading(LocalBackend.Discrete));
+            var discrete = GpuReading(LocalBackend.Discrete);
+            Update(LocalBackend.Discrete, "dGPU", discrete);
+            if (decisionRouter is not null && discrete is { MemoryCapacity: > 0, MemoryUsed: >= 0 } &&
+                discrete.MemoryCapacity - discrete.MemoryUsed < (384L << 20))
+                RetireDecisionRouter();
 
             DeviceReading? GpuReading(LocalBackend backend) => GpuFor(backend) is { } gpu
                 ? sample.Accelerators.GetValueOrDefault(DeviceMonitor.AdapterKey(gpu.Name)) : null;

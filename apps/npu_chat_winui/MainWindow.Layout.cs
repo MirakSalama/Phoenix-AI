@@ -86,6 +86,8 @@ public sealed partial class MainWindow
     {
         if (message == DestroyMessage)
             RemoveWindowSubclass(hwnd, resizeSubclass!, id);
+        if (message == 0x0218 && wParam == 0x000A) // WM_POWERBROADCAST / PBT_APMPOWERSTATUSCHANGE
+            DispatcherQueue.TryEnqueue(RefreshDecisionResidency);
         if (HandleTrayMessage(message, wParam, lParam)) return 0;
         if (compact || message != GetMinMaxInfoMessage)
             return DefSubclassProc(hwnd, message, wParam, lParam);
@@ -104,13 +106,6 @@ public sealed partial class MainWindow
         double width = args.NewSize.Width;
         HistoryView.DisplayMode = width >= 760 ? SplitViewDisplayMode.Inline : SplitViewDisplayMode.Overlay;
         DesktopTitle.FontSize = width < 480 ? 15 : 19;
-        bool sideBySide = width >= 660 && width >= args.NewSize.Height;
-        BioMonitorGaugeColumn.Width = sideBySide ? new GridLength(272) : new GridLength(1, GridUnitType.Star);
-        BioMonitorBrainColumn.Width = sideBySide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        Grid.SetColumn(BrainMonitor, sideBySide ? 1 : 0);
-        Grid.SetRow(BrainMonitor, sideBySide ? 0 : 1);
-        BrainMonitor.BorderThickness = sideBySide ? new Thickness(1, 0, 0, 0) : new Thickness(0, 1, 0, 0);
-        BrainMonitor.Padding = sideBySide ? new Thickness(12, 0, 0, 0) : new Thickness(0, 6, 0, 0);
         double buttonWidth = width < 480 ? 28 : 34;
         foreach (var button in WindowTools.Children.OfType<Button>()) button.Width = buttonWidth;
         bool wrapTools = width < 510;

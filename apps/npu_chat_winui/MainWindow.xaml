@@ -15,6 +15,12 @@
             </LinearGradientBrush>
         </Grid.Background>
         <Grid.Resources>
+            <SolidColorBrush x:Key="Text" Color="#EEF4FC" />
+            <SolidColorBrush x:Key="HeaderText" Color="#EEF4FC" />
+            <LinearGradientBrush x:Key="HeaderFill" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#192638" Offset="0" />
+                <GradientStop Color="#192638" Offset="1" />
+            </LinearGradientBrush>
             <SolidColorBrush x:Key="Muted" Color="#ACBED5" />
             <SolidColorBrush x:Key="Mint" Color="#95F1CF" />
             <SolidColorBrush x:Key="Ember" Color="#FFC483" />
@@ -40,8 +46,13 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
+        <Canvas x:Name="AmbientCanvas" Grid.RowSpan="2" IsHitTestVisible="False"
+                AutomationProperties.AccessibilityView="Raw" SizeChanged="AmbientCanvas_SizeChanged" />
+        <WebView2 x:Name="AmbientWebView" Grid.RowSpan="2" IsHitTestVisible="False" IsTabStop="False"
+                  Visibility="Collapsed" Opacity="0" DefaultBackgroundColor="Transparent"
+                  Loaded="AmbientWebView_Loaded" AutomationProperties.AccessibilityView="Raw" />
         <Grid x:Name="WindowHeader" Padding="13,0" ColumnSpacing="7"
-              Background="#58243752" BorderBrush="#38A5BDDB" BorderThickness="0,0,0,1">
+              Background="{StaticResource HeaderFill}" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition />
@@ -149,6 +160,8 @@
                                     <TextBlock Text="Phoenix Local AI" Foreground="{StaticResource Ember}"
                                                FontSize="13" FontWeight="SemiBold" />
                                     <TextBlock Text="Start a conversation" FontSize="22" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="ThemeMotto" Text="Great ideas start with a spark." FontSize="12"
+                                               Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
                                     <TextBlock Text="Type a message or start voice mode." Foreground="{StaticResource Muted}"
                                                TextWrapping="Wrap" />
                                 </StackPanel>
@@ -158,7 +171,7 @@
                 </Border>
             </SplitView>
 
-            <StackPanel Grid.Row="1" Spacing="5">
+            <StackPanel x:Name="ComposerPanel" Grid.Row="1" Spacing="5">
                 <Grid x:Name="BioMonitorPanel" Visibility="Collapsed" ColumnSpacing="14" RowSpacing="8"
                       Padding="0,6,0,4" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0"
                       AutomationProperties.Name="Phoenix Bio Mon">
@@ -206,20 +219,6 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                         </Grid>
-                        <StackPanel x:Name="PhoenixBreathPanel" Padding="9,3,9,0" Spacing="4">
-                            <Grid ColumnSpacing="6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="Phoenix Breath" FontSize="11" FontWeight="SemiBold" />
-                                <TextBlock x:Name="PhoenixBreathValue" Grid.Column="1" Text="Idle" FontSize="11"
-                                           Foreground="{StaticResource Muted}" />
-                            </Grid>
-                            <ProgressBar x:Name="PhoenixBreathProgress" Height="4" MinHeight="0" Maximum="100"
-                                         Foreground="{StaticResource Mint}" Background="{StaticResource Edge}"
-                                         AutomationProperties.Name="Phoenix Breath context use" />
-                        </StackPanel>
                     </StackPanel>
 
                     <Border x:Name="BrainMonitor" Grid.Column="1" BorderBrush="{StaticResource Edge}"
@@ -246,6 +245,18 @@
                                 <Canvas x:Name="WorkerConnections" IsHitTestVisible="False"
                                         AutomationProperties.AccessibilityView="Raw" />
                             </Grid>
+                            <StackPanel x:Name="PhoenixBreathPanel" Margin="0,2,0,0" Spacing="3">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Phoenix Breath" FontSize="11" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="PhoenixBreathValue" Grid.Column="1" Text="Idle" FontSize="11"
+                                               Foreground="{StaticResource Muted}" />
+                                </Grid>
+                                <ContentPresenter x:Name="PhoenixBreathTrack" HorizontalContentAlignment="Stretch" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -307,8 +318,9 @@
                             <FontIcon Glyph="&#xE710;" FontSize="14" />
                         </Button>
                         <ToggleButton x:Name="BioMonitorToggle" Width="34" Height="28" Padding="0" CornerRadius="7"
-                                      Click="ToggleBioMonitor_Click" AutomationProperties.Name="Phoenix Bio Mon"
-                                      ToolTipService.ToolTip="Show Phoenix Bio Mon">
+                                      Checked="BioMonitorToggle_Checked" Unchecked="BioMonitorToggle_Unchecked"
+                                      AutomationProperties.Name="Open Phoenix Bio Mon"
+                                      ToolTipService.ToolTip="Open Phoenix Bio Mon">
                             <Path Width="18" Height="14" Stretch="Uniform" Stroke="{StaticResource Mint}"
                                   StrokeThickness="1.5" Data="M0,8 H4 L7,2 L10,13 L13,6 H18" />
                         </ToggleButton>

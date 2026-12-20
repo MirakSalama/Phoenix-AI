@@ -473,6 +473,7 @@ function applySnapshot(next) {
     renderDraftFiles();
   }
   snapshot = next;
+  window.dispatchEvent(new CustomEvent("phoenix-appearance", { detail: next }));
   invite = null;
   locked.hidden = true;
   chat.hidden = false;

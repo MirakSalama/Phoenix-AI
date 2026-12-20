@@ -25,7 +25,7 @@ public sealed partial class MainWindow
     private bool decisionActive;
     private string? dictationDevice;
     private readonly List<Microsoft.UI.Xaml.Shapes.Path> workerBranches = [];
-    private const double WorkerCardHeight = 46;
+    private const double WorkerCardHeight = 48;
     private const double WorkerBranchHeight = 8;
     private const double WorkerCardGap = 6;
     private int workerColumns;
@@ -57,17 +57,21 @@ public sealed partial class MainWindow
     }
 
     private sealed record WorkerIndicator(Border Card, Border Icon, Border Hardware, TextBlock Name, TextBlock Status,
-        TextBlock ThinkingLabel, Ellipse Light, ProgressBar Breath)
+        Ellipse Light, BreathMeter? Breath, TextBlock? BreathValue)
     {
         internal bool Active { get; set; }
         internal bool Thinking { get; set; }
         internal string Description { get; set; } = "";
+        internal ContextBreath? LastBreath { get; set; }
+        internal string? LastBreathSource { get; set; }
     }
 
     private void InitializeWorkerPanel()
     {
+        phoenixBreathMeter = CreateBreathMeter(6);
+        PhoenixBreathTrack.Content = phoenixBreathMeter.Track;
         routerLight = CreateWorkerIndicator();
-        gatekeeperLight = CreateWorkerIndicator();
+        gatekeeperLight = CreateWorkerIndicator(showBreath: true);
         dictationLight = CreateWorkerIndicator();
         var services = new[] { gatekeeperLight, routerLight, dictationLight };
         for (int column = 0; column < services.Length; column++)
@@ -81,7 +85,7 @@ public sealed partial class MainWindow
             var branch = new Microsoft.UI.Xaml.Shapes.Path { StrokeThickness = 1 };
             workerBranches.Add(branch);
             WorkerConnections.Children.Add(branch);
-            var indicator = CreateWorkerIndicator();
+            var indicator = CreateWorkerIndicator(showBreath: true);
             workerSlots.Add(indicator);
             WorkerSlots.Children.Add(indicator.Card);
         }
@@ -91,7 +95,7 @@ public sealed partial class MainWindow
         UpdateWorkerPanel();
     }
 
-    private static WorkerIndicator CreateWorkerIndicator()
+    private WorkerIndicator CreateWorkerIndicator(bool showBreath = false)
     {
         var icon = new Border { Width = 13, Height = 13 };
         var hardware = new Border { Width = 10, Height = 10 };
@@ -102,12 +106,11 @@ public sealed partial class MainWindow
         var name = new TextBlock { FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis };
         var status = new TextBlock { FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
-        var thinking = new TextBlock { FontSize = 10, Text = "Thinking", Visibility = Visibility.Collapsed };
-        var labels = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { name, status, thinking } };
+        var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, status } };
         var light = new Ellipse { Width = 4, Height = 4, VerticalAlignment = VerticalAlignment.Center };
         var contents = new Grid { ColumnSpacing = 4 };
         contents.RowDefinitions.Add(new RowDefinition());
-        contents.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        contents.RowDefinitions.Add(new RowDefinition { Height = new GridLength(12) });
         contents.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         contents.ColumnDefinitions.Add(new ColumnDefinition());
         contents.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -116,11 +119,20 @@ public sealed partial class MainWindow
         contents.Children.Add(labels);
         Grid.SetColumn(light, 2);
         contents.Children.Add(light);
-        var breath = new ProgressBar { Height = 3, MinHeight = 0, Maximum = 100,
-            Visibility = Visibility.Collapsed, Margin = new Thickness(0, 1, 0, 0) };
-        Grid.SetRow(breath, 1);
-        Grid.SetColumnSpan(breath, 3);
-        contents.Children.Add(breath);
+        BreathMeter? breath = null;
+        TextBlock? breathValue = null;
+        if (showBreath)
+        {
+            breath = CreateBreathMeter(4);
+            breathValue = new TextBlock { Text = "—", FontSize = 9, Foreground = (Brush)Surface.Resources["Muted"],
+                VerticalAlignment = VerticalAlignment.Center };
+            var meter = new Grid { ColumnSpacing = 5, Children = { breath.Track, breathValue }, ColumnDefinitions =
+                { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
+            Grid.SetColumn(breathValue, 1);
+            Grid.SetRow(meter, 1);
+            Grid.SetColumnSpan(meter, 3);
+            contents.Children.Add(meter);
+        }
         AutomationProperties.SetAccessibilityView(contents, AccessibilityView.Raw);
         var card = new Border
         {
@@ -128,7 +140,7 @@ public sealed partial class MainWindow
             BorderThickness = new Thickness(1), Child = contents
         };
         AutomationProperties.SetAccessibilityView(card, AccessibilityView.Content);
-        return new(card, icon, hardware, name, status, thinking, light, breath);
+        return new(card, icon, hardware, name, status, light, breath, breathValue);
     }
 
     private void LayoutWorkerSlots(int columns)
@@ -193,6 +205,7 @@ public sealed partial class MainWindow
     private void SetDecisionActivity(bool active)
     {
         decisionActive = active;
+        if (!active && retireDecisionRouter) RetireDecisionRouter();
         UpdateWorkerPanel();
     }
 
@@ -205,30 +218,34 @@ public sealed partial class MainWindow
 
     private void UntrackWorker(ScheduledWorker worker)
     {
-        RememberBreath(worker.MeasuredPeak);
+        var peak = worker.MeasuredPeak;
+        RememberBreath(peak);
+        int slot = Array.IndexOf(workerSlotOwners, worker);
+        if (slot >= 0) SaveWorkerBreath(workerSlots[slot], peak);
         scheduledJobs.Remove(worker);
         UpdateWorkerPanel();
     }
 
     private void UpdateWorkerPanel()
     {
-        if (workerSlots.Count == 0 || closing.IsCancellationRequested || HiddenInTray || compact)
+        if (workerSlots.Count == 0 || closing.IsCancellationRequested || HiddenInTray || compact && !BioMonitorVisible)
         {
             workerPulse.Stop();
             breathTimer.Stop();
             return;
         }
         bool routerReady = routerInstalled && workspace.UseDecisionRouter && !decisionUnavailable;
-        bool gatekeeperActive = npuAvailable && (lookupNarration is not null ||
+        bool gatekeeperActive = npuAvailable && (gatekeeperRequest is not null || lookupNarration is not null ||
             phase == Phase.Thinking && currentReply is not null && !secondaryTurn &&
             lookupTurn is null && scheduledTurn is null && !cloudReply &&
             TurnModel == LocalModel.Lfm230 && activeBackend == LocalBackend.Npu);
         bool dictationActive = dictationAvailable && phase == Phase.Transcribing;
         string routerState = decisionActive ? "Routing" : routerReady ? "Ready" : "Unavailable";
-        string gatekeeperState = gatekeeperActive ? "Replying" : npuAvailable ? "Ready" : "Unavailable";
+        string gatekeeperState = gatekeeperRequest?.Work == GatekeeperWork.Acknowledgment ? "Acknowledging" :
+            gatekeeperActive ? "Replying" : npuAvailable ? "Ready" : "Unavailable";
         bool listening = phase == Phase.Listening;
         string dictationState = dictationActive ? "Transcribing" : listening ? "Listening" : dictationAvailable ? "Ready" : "Unavailable";
-        SetIndicator(routerLight, "brain", "D1 router", routerState, decisionActive, device: "CPU");
+        SetIndicator(routerLight, "brain", "D1 router", routerState, decisionActive, device: "CPU / RTX");
         SetIndicator(gatekeeperLight, ModelGlyph(LocalModel.Lfm230), "Gatekeeper", gatekeeperState, gatekeeperActive, device: "NPU");
         SetIndicator(dictationLight, "mic", "Parakeet", dictationState, dictationActive, listening: listening, device: dictationDevice);
 
@@ -261,7 +278,7 @@ public sealed partial class MainWindow
             workerBranches[index].Stroke = signal;
         }
 
-        if (BioMonitorPanel.Visibility == Visibility.Visible &&
+        if (BioMonitorVisible &&
             (count > 0 || decisionActive || gatekeeperActive || dictationActive) && workerUiSettings.AnimationsEnabled)
         {
             if (!workerPulse.IsEnabled) workerPulse.Start();
@@ -295,19 +312,17 @@ public sealed partial class MainWindow
         SetWorkerIcon(indicator.Hardware, device, foreground);
         indicator.Name.Text = name;
         indicator.Name.Opacity = glyph is null ? 0.74 : 1;
-        indicator.Status.Text = device is null ? status : $"{device} · {status}";
+        string activity = thinking ? $"{status} · Thinking" : status;
+        indicator.Status.Text = device is null ? activity : $"{device} · {activity}";
         indicator.Status.Foreground = active || listening ? accent : muted;
-        indicator.ThinkingLabel.Foreground = accent;
-        indicator.ThinkingLabel.Visibility = thinking ? Visibility.Visible : Visibility.Collapsed;
         indicator.Light.Fill = foreground;
         indicator.Light.Opacity = active || listening ? 1 : 0.35;
         indicator.Card.Background = (Brush)Surface.Resources[active ? thinking ? "ThinkingTile" : "ActiveTile" : "Panel"];
         indicator.Card.BorderBrush = active || listening ? accent : (Brush)Surface.Resources["Edge"];
-        indicator.Card.BorderThickness = new Thickness(active || listening ? 1 : 0);
-        string description = $"{name}. {indicator.Status.Text}" + (thinking ? ". Thinking mode." : ".");
+        string description = $"{name}. {indicator.Status.Text}.";
         AutomationProperties.SetName(indicator.Card, description);
         indicator.Description = description;
-        if (!ReferenceEquals(indicator, gatekeeperLight) && !workerSlots.Contains(indicator))
+        if (indicator.Breath is null)
             ToolTipService.SetToolTip(indicator.Card, description);
     }
 

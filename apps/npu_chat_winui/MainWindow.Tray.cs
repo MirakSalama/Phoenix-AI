@@ -8,7 +8,6 @@ public sealed partial class MainWindow
     private LanTrayIcon? lanTray;
     private bool quittingFromTray;
     private bool resumeDeviceMonitor;
-    private ContentDialog? activeSettingsDialog;
 
     private bool HiddenInTray => lanTray is not null;
 
@@ -28,15 +27,17 @@ public sealed partial class MainWindow
             return;
         }
         lanTray = tray;
+        _ = ReleaseTrayRouterAsync();
         resumeDeviceMonitor = monitorTimer.IsEnabled;
         monitorTimer.Stop();
         workerPulse.Stop();
+        breathTimer.Stop();
         modelTimer.Stop();
-        ShareButton.Flyout.Hide();
-        activeSettingsDialog?.Hide();
+        foreach (var panel in panelWindows.Values) panel.AppWindow.Hide();
         SetVoiceLoop(false);
         UpdateOrb();
         sender.Hide();
+        UpdateAmbientMotion();
         DiagnosticLog.Write("lan", "Window hidden in the system tray; LAN access is still running.");
     }
 
@@ -69,10 +70,13 @@ public sealed partial class MainWindow
     {
         if (!HiddenInTray || closing.IsCancellationRequested) return;
         AppWindow.Show();
+        foreach (var panel in panelWindows.Values) panel.AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         RemoveLanTray();
-        if (resumeDeviceMonitor) monitorTimer.Start();
+        ++trayGeneration;
+        RefreshDecisionResidency();
+        if (resumeDeviceMonitor && BioMonitorVisible) monitorTimer.Start();
         if (phase == Phase.WarmingModel)
         {
             modelTimer.Start();

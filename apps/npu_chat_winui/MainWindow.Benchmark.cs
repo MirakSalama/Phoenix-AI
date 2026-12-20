@@ -7,8 +7,7 @@ public sealed partial class MainWindow
 {
     private async void Benchmark_Click(object sender, RoutedEventArgs args)
     {
-        if (settingsOpen || phase is not (Phase.Ready or Phase.Failed) || string.IsNullOrEmpty(project)) return;
-        settingsOpen = true;
+        if (ActivatePanel("Model benchmark") || settingsOpen || phase is not (Phase.Ready or Phase.Failed) || string.IsNullOrEmpty(project)) return;
         CancellationTokenSource? runCancel = null;
         var start = IconAction("\uE768", "Run benchmark");
         var stop = IconAction("\uE71A", "Cancel benchmark");
@@ -16,12 +15,11 @@ public sealed partial class MainWindow
         var status = TableText("Run the benchmark to compare the installed models on this PC.", 13, Light, true);
         var reportView = new ScrollViewer
         {
-            MaxHeight = 401,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Enabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollMode = ScrollMode.Enabled
         };
         var progress = new ProgressBar { Minimum = 0, Maximum = 1 };
-        var panel = new Grid { Width = Math.Clamp(Surface.ActualWidth - 110, 300, 728), RowSpacing = 9 };
+        var panel = new Grid { RowSpacing = 9 };
         FrameworkElement[] rows =
         {
             TableText("Compare scores, speed, first-token latency, and answer checks. Chat pauses during the run.", 12, Muted),
@@ -94,17 +92,7 @@ public sealed partial class MainWindow
             progress.Value = 0;
             try
             {
-                SetVoiceLoop(false);
-                ReleaseWarmWorker();
-                SetPhase(Phase.Benchmarking);
-                var bridge = engine;
-                var selected = modelEngine;
-                ++bridgeId;
-                ++modelWorkerId;
-                engine = null;
-                modelEngine = null;
-                activeBackend = LocalBackend.Auto;
-                await Task.WhenAll(bridge?.StopAsync() ?? Task.CompletedTask, selected?.StopAsync() ?? Task.CompletedTask);
+                await PauseWorkersForBenchmarkAsync();
 
                 for (int i = 0; i < targets.Length; i++)
                 {
@@ -153,8 +141,22 @@ public sealed partial class MainWindow
             }
         };
 
-        try { await dialog.ShowAsync(); }
-        finally { settingsOpen = false; }
+        await ShowWorkspaceAsync(dialog);
+    }
+
+    private Task PauseWorkersForBenchmarkAsync()
+    {
+        SetVoiceLoop(false);
+        ReleaseWarmWorker();
+        SetPhase(Phase.Benchmarking);
+        var bridge = engine;
+        var selected = modelEngine;
+        ++bridgeId;
+        ++modelWorkerId;
+        engine = null;
+        modelEngine = null;
+        activeBackend = LocalBackend.Auto;
+        return Task.WhenAll(bridge?.StopAsync() ?? Task.CompletedTask, selected?.StopAsync() ?? Task.CompletedTask);
     }
 
     private IEnumerable<BenchmarkTarget> BenchmarkTargets()

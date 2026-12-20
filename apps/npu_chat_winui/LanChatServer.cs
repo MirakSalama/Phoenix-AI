@@ -51,7 +51,8 @@ internal sealed record WebMessage(string Role, string Text, string? Speaker = nu
     ReplyExecution? Execution = null);
 internal sealed record WebChatSummary(Guid ChatId, string Title);
 internal sealed record WebChatState(Guid ChatId, string Title, bool CanSend, bool CanDictate, bool CanSpeak, bool VoiceReady,
-    bool Pending, string Status, IReadOnlyList<WebMessage> Messages, IReadOnlyList<WebChatSummary> SavedChats);
+    bool Pending, string Status, IReadOnlyList<WebMessage> Messages, IReadOnlyList<WebChatSummary> SavedChats,
+    string Theme = "dark", string BackgroundEffect = "aurora", bool AppearanceMotion = true, double BackgroundStrength = 0.75);
 internal sealed record WebChatRequest(Guid ChatId, string Text, IReadOnlyList<ChatAttachment>? Attachments = null);
 internal sealed record WebAttachmentUpload(string? Name, byte[]? Content);
 internal sealed record WebChatUpload(Guid ChatId, string? Text, WebAttachmentUpload?[]? Attachments);
@@ -159,6 +160,11 @@ internal sealed class LanChatServer : IAsyncDisposable
             string assets = Path.Combine(AppContext.BaseDirectory, "WebChat");
             app.MapGet("/", () => Results.File(Path.Combine(assets, "index.html"), "text/html; charset=utf-8"));
             app.MapGet("/phoenix.css", () => Results.File(Path.Combine(assets, "phoenix.css"), "text/css; charset=utf-8"));
+            app.MapGet("/themes.json", () => Results.File(Path.Combine(assets, "themes.json"), "application/json"));
+            app.MapGet("/appearance.js", () => Results.File(Path.Combine(assets, "appearance.js"), "text/javascript; charset=utf-8"));
+            app.MapGet("/effects.js", () => Results.File(Path.Combine(assets, "effects.js"), "text/javascript; charset=utf-8"));
+            app.MapGet("/effects.css", () => Results.File(Path.Combine(assets, "effects.css"), "text/css; charset=utf-8"));
+            app.MapGet("/simplex-noise.js", () => Results.File(Path.Combine(assets, "simplex-noise.js"), "text/javascript; charset=utf-8"));
             app.MapGet("/phoenix.js", () => Results.File(Path.Combine(assets, "phoenix.js"), "text/javascript; charset=utf-8"));
             app.MapGet("/phoenix.webmanifest", () => Results.File(Path.Combine(assets, "phoenix.webmanifest"), "application/manifest+json"));
             app.MapGet("/phoenix-192.png", () => Results.File(Path.Combine(assets, "phoenix-192.png"), "image/png"));

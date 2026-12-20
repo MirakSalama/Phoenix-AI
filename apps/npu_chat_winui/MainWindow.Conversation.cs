@@ -9,8 +9,9 @@ public sealed partial class MainWindow
     private (int Id, TaskCompletionSource<string?> Result)? lookupNarration;
     private bool CanInterruptLookup => activeLanProfile is null && lookupTurn is { IsCancellationRequested: false };
     private bool CanInterruptNpuReply => activeLanProfile is null && lookupTurn is null && scheduledTurn is null &&
-        phase == Phase.Thinking && currentReply is not null && !secondaryTurn &&
-        TurnModel == LocalModel.Lfm230 && activeBackend == LocalBackend.Npu;
+        phase == Phase.Thinking && currentReply is not null &&
+        (gatekeeperRequest is { Work: GatekeeperWork.Greeting } || gatekeeperRequest is null && !secondaryTurn &&
+            TurnModel == LocalModel.Lfm230 && activeBackend == LocalBackend.Npu);
 
     private Task RunForecastAsync(ForecastRequest request) =>
         RunLookupAsync("Open-Meteo", request.Previous is null ? "I’ll check the forecast." : null,
@@ -204,6 +205,7 @@ public sealed partial class MainWindow
 
     private void StopNpuReply()
     {
+        EndGatekeeperRequest();
         StopConversationAudio();
         string partial = localStream.ToString();
         FinishReply(string.IsNullOrWhiteSpace(partial) ? "I stopped that reply." : partial,
@@ -213,8 +215,8 @@ public sealed partial class MainWindow
     private void AnnounceWork(string text)
     {
         if (!voiceEnabled || !webVoiceAvailable || engine is null || lookupAnnouncementId is not null) return;
-        lookupAnnouncementId = ++requestId;
-        SendEngine(new { kind = "speak", id = requestId, text });
+        lookupAnnouncementId = --auxiliaryRequestId;
+        SendEngine(new { kind = "speak", id = lookupAnnouncementId.Value, text });
     }
 
     private void StopConversationAudio()

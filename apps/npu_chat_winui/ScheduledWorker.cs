@@ -16,6 +16,7 @@ internal sealed class ScheduledWorker : IDisposable
     internal double LoadSeconds { get; private set; }
     internal bool HasRequestedReply => request != 0;
     internal Task Stopped => engine.Stopped;
+    internal int ProcessId => engine.ProcessId;
     internal bool Alive => !disposed && !Stopped.IsCompleted;
     internal ContextBreath? Breath => engine.Breath;
     internal ContextBreath? MeasuredPeak => engine.MeasuredPeak;

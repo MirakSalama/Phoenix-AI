@@ -123,7 +123,7 @@ public sealed partial class MainWindow
             ("LFM3 1.7B", "1.7B · General chat and reasoning", "lfm3-1.7b"),
             ("Qwen 3.5 2B", "2B · Local tools and general chat", "lmstudio-community/Qwen3.5-2B-GGUF"));
         Suggest("Decision and tool use",
-            ("D1 Omni 600M", "Phoenix’s dedicated router on CPU · Managed in Settings", "d1-omni-600m"),
+            ("D1 Omni 600M", "Phoenix’s decision router on RTX Vulkan · Managed in Settings", "d1-omni-600m"),
             ("FunctionGemma 270M", "270M · Candidate for tool selection", "functiongemma"));
 
         find.Click += async (_, _) => await Find(true);
@@ -359,12 +359,12 @@ public sealed partial class MainWindow
                 bool builtIn = ModelLibrary.IsBuiltIn(model);
                 bool npuEngine = LocalEngine.SupportsNpu(model);
                 string? npu = npuEngine ? LocalEngine.WeightPath(project, model, LocalBackend.Npu) : null;
-                var paths = new[] { gguf, npu }.OfType<string>().Where(File.Exists).ToArray();
-                long bytes = paths.Sum(path => new FileInfo(path).Length);
+                var paths = new[] { gguf, npu }.OfType<string>().Where(ModelLibrary.HasFile).ToArray();
+                long bytes = paths.Sum(path => ModelLibrary.ModelFile(path)?.Length ?? 0);
                 bool visible = ModelLibrary.IsVisible(model);
                 if (!builtIn && !visible && bytes == 0) continue;
                 bool selected = selectedModel == model;
-                bool verified = npuEngine && (model == LocalModel.Lfm230 ? npuAvailable : LocalEngine.IsVerified(project, model));
+                bool verified = npuEngine && (model == LocalModel.Lfm230 && !LocalEngine.CoreEnabled ? npuAvailable : LocalEngine.IsVerified(project, model));
                 string source = ModelLibrary.Find(model)?.Source ?? (model == LocalModel.Gemma
                     ? "Optional · Select manually to use" : model == LocalModel.Qwen35 ? "Recommended for local tools" : "Built in");
                 var measured = saved?.Where(row => row.Model == model && row.DecodeRate > 0).MaxBy(row => row.DecodeRate);
@@ -413,7 +413,7 @@ public sealed partial class MainWindow
                     host.Content = new StackPanel { Spacing = 8, Children =
                     {
                         ToolCard("Delete model files", ModelName(model)),
-                        ToolText(string.Join("\n", deletable.Select(path => $"{Path.GetFileName(path)} · {HuggingFaceModels.Size(new FileInfo(path).Length)}"))),
+                        ToolText(string.Join("\n", deletable.Select(path => $"{Path.GetFileName(path)} · {HuggingFaceModels.Size(ModelLibrary.ModelFile(path)?.Length ?? 0)}"))),
                         ButtonRow(confirm, back)
                     } };
                     back.Click += (_, _) => host.Content = library;

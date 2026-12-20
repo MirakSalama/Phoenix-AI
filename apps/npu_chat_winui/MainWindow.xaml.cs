@@ -185,6 +185,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ComposerPanel.Children.Remove(BioMonitorPanel);
+        BioMonitorPanel.Visibility = Visibility.Visible;
         TranscriptScroll.ViewChanging += (_, args) =>
         {
             double offset = args.NextView.VerticalOffset;
@@ -203,7 +205,7 @@ public sealed partial class MainWindow : Window
         Transcript.SizeChanged += (_, _) => ScrollToEnd();
         TranscriptScroll.SizeChanged += (_, _) => ScrollToEnd();
         SetActionName(WorkspaceButton, "Models & Tools");
-        ShareButton.Flyout = CreateLanShareFlyout();
+        ShareButton.Click += Share_Click;
         lanQueueTimer.Tick += delegate
         {
             RunNextLanTurn();
@@ -239,11 +241,12 @@ public sealed partial class MainWindow : Window
         Activated += delegate(object _, Microsoft.UI.Xaml.WindowActivatedEventArgs args)
         {
             inactive = args.WindowActivationState == WindowActivationState.Deactivated;
-            if (inactive && voiceEnabled && !compact && !settingsOpen && !HiddenInTray)
+            UpdateAmbientMotion();
+            if (inactive && voiceEnabled && !compact && !settingsOpen && panelWindows.Count == 0 && !HiddenInTray)
             {
                 DispatcherQueue.TryEnqueue(delegate
                 {
-                    if (inactive && voiceEnabled && !settingsOpen && !HiddenInTray)
+                    if (inactive && voiceEnabled && !settingsOpen && panelWindows.Count == 0 && !HiddenInTray)
                     {
                         SetCompact(enabled: true);
                     }
@@ -281,6 +284,7 @@ public sealed partial class MainWindow : Window
             PortableRuntime.Configure(project);
             ModelLibrary.Open(PortableRuntime.ModelRoot(project));
             LoadWorkspace();
+            InitializeAppearance();
             if (NpuPowerController.IsAvailable && NpuPowerController.ManualMode(workspace.NpuPower) is { } powerMode)
                 await npuPower.ApplyAsync(powerMode);
             if (closing.IsCancellationRequested) return;
@@ -301,6 +305,7 @@ public sealed partial class MainWindow : Window
                     DiagnosticLog.Write("cloud", "Could not read selected provider: " + ex.GetType().Name);
                 }
                 cloudKey = ReadResearchKey(researchProvider);
+                RefreshDecisionResidency();
                 StartBridge(!LocalEngine.HasNpuRuntime);
                 _ = RestoreLanAccessAsync();
             }
@@ -314,6 +319,8 @@ public sealed partial class MainWindow : Window
 
     private void StartBridge(bool voiceOnly)
     {
+        // Core needs all five columns. Keep voice services without loading the 230M gatekeeper.
+        voiceOnly |= LocalEngine.CoreEnabled;
         bridgeVoiceOnly = voiceOnly;
         int id = ++bridgeId;
         try
@@ -353,6 +360,8 @@ public sealed partial class MainWindow : Window
 
     private void BridgeStopped(string error, bool voiceOnly)
     {
+        bool hadGatekeeperRequest = gatekeeperRequest is not null;
+        gatekeeperRequest?.Result.TrySetResult(null);
         lookupNarration?.Result.TrySetResult(null);
         ClearReplyReader();
         int? num = lookupAnnouncementId;
@@ -376,11 +385,11 @@ public sealed partial class MainWindow : Window
         {
             FinishStartup();
         }
-        if (scheduledTurn != null)
+        if (hadGatekeeperRequest || scheduledTurn != null)
         {
             return;
         }
-        if (activeBackend == LocalBackend.Npu && TurnModel == LocalModel.Lfm230)
+        if (!LocalEngine.CoreEnabled && activeBackend == LocalBackend.Npu && TurnModel == LocalModel.Lfm230)
         {
             RouteLocal(this.phase == Phase.Thinking && !cloudReply && currentReply != null, "NPU worker unavailable");
             return;
@@ -612,7 +621,6 @@ public sealed partial class MainWindow : Window
         BeginBreathTurn();
         ClearTurnWorkspace();
         replyExecution = null;
-        bridgeReplyBudget = null;
         attachmentExcerptLimit = 4800;
         bool hasAttachments = attachments != null && attachments.Count > 0;
         if (hasAttachments && text.Length == 0)
@@ -620,6 +628,14 @@ public sealed partial class MainWindow : Window
             text = "What can you tell me about the attached files?";
         }
         string queryText = PhoenixPersonality.UserPrompt(text);
+        if (!hasAttachments && UseFastIngress && !LocalEngine.CoreEnabled &&
+            (WorkScheduler.CasualOpening().IsMatch(queryText) || PhoenixPersonality.Greeting(text, workspace.Personality) is not null))
+        {
+            cloudReply = false;
+            BeginPendingReply(text, attachments);
+            await AnswerGreetingAsync(text, queryText);
+            return;
+        }
         bool resumeLocal = !hasAttachments && IsContinueRequest(queryText) &&
             TurnHistory.LastOrDefault() is { Cutoff: not null, Execution: not null };
         RepoImportRequest? repositoryRequest = (hasAttachments ? null : (RepositoryImport.Parse(queryText) ?? RepositoryImport.ParseSelection(queryText, TurnHistory.LastOrDefault()?.RepositoryOptions)));
@@ -648,30 +664,20 @@ public sealed partial class MainWindow : Window
         bool hasLocalTool = matchedSkill != null || matchedServer != null;
         bool allowDirectLookup = !offline && (explicitWeb || (webAssistEnabled && !hasLocalTool));
         cloudReply = research.UseProviderLookup(explicitWeb || named.HasValue, !offline && webAssistEnabled, hasLocalTool);
-        TurnHistory.Add(new Turn("user", text, null, null, null, null, null, null, null, null, null, null, null, null, attachments));
-        if (activeLanProfile == null)
+        BeginPendingReply(text, attachments);
+        if (AttachedTask.Resolve(queryText, attachments) is { } delegated)
         {
-            if (history.Count == 1)
-            {
-                chatDevice = Environment.MachineName + " (Windows app)";
-            }
-            LastUser.Text = text;
-            TextBlock userBody = AddMessage("YOU", text).Body;
-            AddAttachmentCards(userBody, attachments);
-            (TextBlock Label, TextBlock Body) tuple = AddMessage("PHOENIX", "…");
-            TextBlock label = tuple.Label;
-            TextBlock body = tuple.Body;
-            currentReply = new PendingReply("PHOENIX", label, body);
+            cloudReply = false;
+            StartGatekeeperAcknowledgment(queryText);
+            localPrompt = delegated.Text;
+            Record(new("Attached task", "Accepted", $"Explicit user delegation · {delegated.Name} · {delegated.Text.Length} characters"));
+            await RunAttachedTaskAsync(delegated, attachments!);
+            return;
         }
-        else
-        {
-            currentReply = new PendingReply("PHOENIX");
-        }
-        SetReplySource("PHOENIX");
-        SetReplyText("…");
         if (hasAttachments && queryText.Contains(InvestmentWorkbook.WorkersFirst, StringComparison.OrdinalIgnoreCase))
         {
             cloudReply = false;
+            StartGatekeeperAcknowledgment(queryText);
             if (!await TryScheduleAsync(queryText, workbookAttachments: attachments) && !closing.IsCancellationRequested)
                 FinishReply("I couldn’t finish a worker draft, so I stopped before running the workbook calculator.");
             return;
@@ -689,6 +695,7 @@ public sealed partial class MainWindow : Window
         if (resumeLocal)
         {
             cloudReply = false;
+            StartGatekeeperAcknowledgment(queryText);
             await ContinueLocalTurnAsync("Continue the previous task and verify any remaining results.");
             return;
         }
@@ -700,8 +707,12 @@ public sealed partial class MainWindow : Window
             else
             {
                 cloudReply = false;
-                SetReplyText("I’ll build the HTML file.");
-                AnnounceWork("I’ll build the HTML file.");
+                if (UseFastIngress) StartGatekeeperAcknowledgment(queryText);
+                else
+                {
+                    SetReplyText("I’ll build the HTML file.");
+                    AnnounceWork("I’ll build the HTML file.");
+                }
                 await TryScheduleAsync(queryText, htmlArtifact: true);
             }
             return;
@@ -840,9 +851,10 @@ public sealed partial class MainWindow : Window
             return;
         }
         ToolDecision decision = new ToolDecision();
+        if (!cloudReply) StartGatekeeperAcknowledgment(queryText);
         if (!offline && !cloudReply && matchedSkill == null && matchedServer == null)
         {
-            PendingReply replyForTurn = currentReply;
+            if (currentReply is not { } replyForTurn) return;
             var candidate = PageRequest.ParseAddress(queryText);
             PublisherSearch? scoped = ((candidate != null) ? PublisherSearch.FromAddress(candidate, PublisherSearch.IsRecent(queryText)) : null);
             bool canSearch = ToolRouting.AllowsWebDecision(queryText, scoped != null);
@@ -913,12 +925,28 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void BeginPendingReply(string text, IReadOnlyList<ChatAttachment>? attachments)
+    {
+        TurnHistory.Add(new Turn("user", text, Attachments: attachments));
+        if (activeLanProfile is null)
+        {
+            if (history.Count == 1) chatDevice = Environment.MachineName + " (Windows app)";
+            LastUser.Text = text;
+            AddAttachmentCards(AddMessage("YOU", text).Body, attachments);
+            var (label, body) = AddMessage("PHOENIX", "…");
+            currentReply = new PendingReply("PHOENIX", label, body);
+        }
+        else currentReply = new PendingReply("PHOENIX");
+        SetReplySource("PHOENIX");
+        SetReplyText("…");
+    }
+
     private void DispatchLocalTurn()
     {
         pendingLocalTurn = false;
         localStream.Clear();
         lastStreamUpdate = 0L;
-        secondaryTurn = TurnModel != LocalModel.Lfm230 || activeBackend != LocalBackend.Npu;
+        secondaryTurn = LocalEngine.CoreEnabled || TurnModel != LocalModel.Lfm230 || activeBackend != LocalBackend.Npu;
         SetReplySource(voiceEnabled ? "PHOENIX" : (secondaryTurn ? SelectedReplySource : "LOCAL NPU"));
         SetPhase(Phase.Thinking, ThinkingRequested ? ("Reasoning on " + TurnDevice) : null);
         if (secondaryTurn)
@@ -932,7 +960,7 @@ public sealed partial class MainWindow : Window
                 kind = "chat",
                 id = ++requestId,
                 messages = ModelMessages(),
-                max_tokens = (bridgeReplyBudget ?? ReplyLimit(ThinkingRequested)),
+                max_tokens = ReplyLimit(ThinkingRequested),
                 auto_continue = true
             });
         }
@@ -952,7 +980,7 @@ public sealed partial class MainWindow : Window
             {
                 throw new InvalidOperationException("Select the model again to start its local worker.");
             }
-            bool thinking = ThinkingRequested;
+            bool thinking = !modelEngine.UsesCore && ThinkingRequested;
             modelEngine.Send(new
             {
                 kind = "chat",
@@ -1095,7 +1123,8 @@ public sealed partial class MainWindow : Window
         if (modelEngine is { } worker)
         {
             modelEngine = null;
-            worker.Shutdown(stopImmediately: true);
+            // Let Core close its XRT worker and restore the prior power mode.
+            worker.Shutdown(stopImmediately: !worker.UsesCore);
             TrackRetiringWorker(worker.Stopped);
         }
     }
@@ -1139,6 +1168,7 @@ public sealed partial class MainWindow : Window
 
     private bool CanUse(LocalModel model, LocalBackend backend)
     {
+        if (LocalEngine.CorePreview && backend != LocalBackend.Npu) return false;
         if (!ModelLibrary.IsVisible(model) || backend == LocalBackend.Npu && !LocalEngine.SupportsNpu(model))
             return false;
         if (!failedBackends.Contains((model, backend)))
@@ -1151,6 +1181,8 @@ public sealed partial class MainWindow : Window
                 }
                 return false;
             }
+            if (LocalEngine.CoreEnabled)
+                return LocalEngine.HasNpuRuntime && LocalEngine.IsVerified(project, model);
             if (npuAvailable)
             {
                 if (model != LocalModel.Lfm230)
@@ -1167,6 +1199,8 @@ public sealed partial class MainWindow : Window
     private LocalBackend ChooseBackend(LocalModel model, bool thinking)
     {
         LocalBackend preferred = PreferredBackend;
+        if (LocalEngine.CorePreview)
+            return CanUse(model, LocalBackend.Npu) ? LocalBackend.Npu : LocalBackend.Auto;
         if (preferred != LocalBackend.Auto && CanUse(model, preferred))
         {
             return preferred;
@@ -1194,6 +1228,15 @@ public sealed partial class MainWindow : Window
 
     private void FinishStartup()
     {
+        if (LocalEngine.CorePreview || (LocalEngine.CoreEnabled && CanUse(LocalModel.Lfm3, LocalBackend.Npu)))
+        {
+            desktopWorkMode = WorkMode.Manual;
+            desktopBackend = LocalBackend.Npu;
+            desktopThinking = false;
+            SetModelSelection(LocalModel.Lfm3);
+            RouteLocal();
+            return;
+        }
         if (!ModelAvailable(selectedModel))
         {
             LocalModel[] values = ModelLibrary.Visible();
@@ -1230,7 +1273,7 @@ public sealed partial class MainWindow : Window
 
     private string ModelSummary()
     {
-        int context = ((TurnModel == LocalModel.Lfm230 && activeBackend == LocalBackend.Npu) ? capacity : selectedCapacity);
+        int context = ((!LocalEngine.CoreEnabled && TurnModel == LocalModel.Lfm230 && activeBackend == LocalBackend.Npu) ? capacity : selectedCapacity);
         return SelectedReplySource + ((context > 0) ? $" · {context:N0} context tokens" : "");
     }
 
@@ -1258,7 +1301,7 @@ public sealed partial class MainWindow : Window
             SetPhase(Phase.Failed, error);
             return;
         }
-        bool primary = TurnModel == LocalModel.Lfm230 && backend == LocalBackend.Npu;
+        bool primary = !LocalEngine.CoreEnabled && TurnModel == LocalModel.Lfm230 && backend == LocalBackend.Npu;
         if (primary || (modelEngine != null && activeBackend == backend))
         {
             if (primary)
@@ -1470,6 +1513,7 @@ public sealed partial class MainWindow : Window
 
     private void FinishReply(string text, IReadOnlyList<Citation>? sources = null, bool google = false, string? searchSuggestions = null, DailyForecast? forecast = null, string? cutoff = null, bool allowSpeech = true, IReadOnlyList<string>? repositoryOptions = null, CurrencyQuote? exchange = null, string? weatherLocation = null, PageEvidence? page = null, PublisherContext? publisher = null)
     {
+        EndGatekeeperRequest();
         ReplyContent reply = CloudResearch.SeparateResources(PhoenixPersonality.AssistantReply(text), sources);
         string display = ((reply.Text.Length > 0) ? reply.Text : ((reply.Sources.Count > 0 || reply.SourceNotes != null) ? "I’ve put the resources below." : "(Empty reply)"));
         string? speaker = currentReply?.Speaker ?? ((activeLanProfile == null) ? CompactSpeaker.Text : "PHOENIX");
@@ -1684,7 +1728,7 @@ public sealed partial class MainWindow : Window
         JsonElement id;
         bool hasId = message.TryGetProperty("id", out id);
         if (kind is null) return;
-        if (hasId && HandleLookupNarration(id.GetInt32(), kind, message))
+        if (hasId && (HandleGatekeeperMessage(id.GetInt32(), kind, message) || HandleLookupNarration(id.GetInt32(), kind, message)))
         {
             return;
         }
@@ -2142,6 +2186,7 @@ public sealed partial class MainWindow : Window
 
     private void TurnError(string text)
     {
+        EndGatekeeperRequest();
         if (activeLanProfile != null)
         {
             FinishReply(text);
@@ -2162,10 +2207,6 @@ public sealed partial class MainWindow : Window
             ScrollToEnd();
         }
         SetVoiceLoop(enabled: false);
-        if (lookupAnnouncementId == requestId)
-        {
-            requestId++;
-        }
         lookupAnnouncementId = null;
         pendingLookupSpeech = null;
         SetPhase(Phase.Ready, text);
@@ -2247,11 +2288,10 @@ public sealed partial class MainWindow : Window
 
     private async void Settings_Click(object sender, RoutedEventArgs args)
     {
-        if (settingsOpen)
+        if (ActivatePanel("Settings") || settingsOpen)
         {
             return;
         }
-        settingsOpen = true;
         VoiceOptions settings = ReadVoiceOptions();
         PhoenixTone[] tones = Enum.GetValues<PhoenixTone>();
         PhoenixPicker tonePicker = new PhoenixPicker
@@ -2317,6 +2357,7 @@ public sealed partial class MainWindow : Window
             Height = 44.0,
             Visibility = Visibility.Collapsed
         });
+        sampleOrb.SetTheme(shownTheme);
         Grid previewRow = new Grid
         {
             ColumnSpacing = 10.0
@@ -2409,6 +2450,7 @@ public sealed partial class MainWindow : Window
         };
         (Expander View, Action Apply) advanced = DesktopAdvancedSettings();
         var npuPowerSettings = NpuPowerSettings();
+        panel.Children.Add(AppearanceSettings());
         panel.Children.Add(advanced.View);
         panel.Children.Add(tonePicker);
         panel.Children.Add(new TextBlock
@@ -2419,7 +2461,7 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(routerToggle);
         panel.Children.Add(new TextBlock
         {
-            Text = (routerInstalled ? "Runs on the CPU to help choose a public search, a page, or relevant local context, and estimate the work needed." : "Install d1-omni-600M with Get-Model.cmd in Models or Downloadables."),
+            Text = (routerInstalled ? "CPU rules handle clear requests. D1 uses RTX Vulkan to choose between eligible sources and estimate the work needed." : "Install d1-omni-600M with Get-Model.cmd in Models or Downloadables."),
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = 390.0,
             FontSize = 12.0
@@ -2463,15 +2505,15 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(logs);
         ContentDialog dialog = WorkspaceDialog("Settings", new ScrollViewer
         {
-            Content = panel,
-            MaxHeight = 420.0
+            Content = panel
         });
+        dialog.Resources["ContentDialogMaxWidth"] = 560d;
+        dialog.Resources["ContentDialogMaxHeight"] = 700d;
         dialog.PrimaryButtonText = "Save";
         dialog.CloseButtonText = "Cancel";
-        activeSettingsDialog = dialog;
         try
         {
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            if (await ShowWorkspaceAsync(dialog) != ContentDialogResult.Primary)
             {
                 return;
             }
@@ -2506,6 +2548,7 @@ public sealed partial class MainWindow : Window
             }
             await npuPowerSettings.Save();
             advanced.Apply();
+            appearanceSettingsCommit?.Invoke();
             if (phase != Phase.WarmingModel)
             {
                 FullStatus.Text = "Settings saved";
@@ -2517,7 +2560,9 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            activeSettingsDialog = null;
+            appearanceSettingsRollback?.Invoke();
+            appearanceSettingsCommit = null;
+            appearanceSettingsRollback = null;
             previewStatus = null;
             sampleOrb.SetActive(active: false, OrbMode.Listening, null, 0L);
             previewOrb = null;
@@ -2528,7 +2573,6 @@ public sealed partial class MainWindow : Window
                     kind = "cancel"
                 });
             }
-            settingsOpen = false;
             RunNextLanTurn();
         }
         ResearchProvider ChosenProvider()

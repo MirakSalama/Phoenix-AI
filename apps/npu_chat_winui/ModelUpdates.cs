@@ -66,7 +66,7 @@ internal static partial class ModelUpdates
         [
             HubTrack("router", "D1 Omni 600M · Router", "LiquidAI/d1-omni-600M-GGUF", [new(d1, Path.GetFileName(d1))]),
             new("dictation", "Parakeet · Speech to text", "v2 · CPU " + Installed(parakeet.Select(file => file.Local)) +
-                (File.Exists(Path.Combine(speech, "manifest.json")) && File.Exists(Path.Combine(speech, "weights.bin"))
+                (ModelLibrary.HasFile(Path.Combine(speech, "manifest.json")) && ModelLibrary.HasFile(Path.Combine(speech, "weights.bin"))
                     ? " · Phoenix NPU bundle installed" : ""),
                 new Uri("https://huggingface.co/models?author=nvidia&search=parakeet-tdt-0.6b"), cancel => CheckParakeetAsync(parakeet, cancel)),
             new("speech", "Kokoro · Text to speech", "v1.0 English · " + Installed(kokoro.Select(file => file.Local)),
@@ -76,7 +76,7 @@ internal static partial class ModelUpdates
 
     private static Track HubTrack(string key, string label, string repo, FilePair[] files, bool converted = false)
     {
-        bool present = files.All(file => File.Exists(file.Local));
+        bool present = files.All(file => ModelLibrary.HasFile(file.Local));
         return new(key, label, Installed(files.Select(file => file.Local)), Hub(repo), present ? async cancel =>
         {
             var latest = await HuggingFaceModels.RepositoryAsync(repo, cancel);
@@ -146,8 +146,8 @@ internal static partial class ModelUpdates
                 matching = assets.Where(asset => Path.GetFileName(asset.Name) == file.Published).ToArray();
             if (matching.Length != 1) return $"{version} · No unique match for {file.Published}.";
             var published = matching[0];
-            var local = new FileInfo(file.Local);
-            if (!local.Exists) return $"{version} · Missing {Path.GetFileName(file.Local)}.";
+            var local = ModelLibrary.ModelFile(file.Local);
+            if (local is null) return $"{version} · Missing {Path.GetFileName(file.Local)}.";
             if (local.Length != published.Bytes || (published.Hash is not null &&
                 !string.Equals(await Sha256Async(local, cancel), published.Hash, StringComparison.OrdinalIgnoreCase)))
                 return $"Publisher version differs · {version}. {file.Published} has different published bytes.";
@@ -186,9 +186,9 @@ internal static partial class ModelUpdates
 
     private static string Installed(IEnumerable<string> paths)
     {
-        var files = paths.Select(path => new FileInfo(path)).ToArray();
-        long bytes = files.Where(file => file.Exists).Sum(file => file.Length);
-        return bytes == 0 ? "Not installed" : $"{(files.All(file => file.Exists) ? "Installed" : "Incomplete")} · {HuggingFaceModels.Size(bytes)}";
+        var files = paths.Select(ModelLibrary.ModelFile).ToArray();
+        long bytes = files.Sum(file => file?.Length ?? 0);
+        return bytes == 0 ? "Not installed" : $"{(files.All(file => file is not null) ? "Installed" : "Incomplete")} · {HuggingFaceModels.Size(bytes)}";
     }
 
     private static Uri Hub(string repo) => new($"https://huggingface.co/{repo}");

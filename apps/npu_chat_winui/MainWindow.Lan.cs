@@ -32,7 +32,18 @@ public sealed partial class MainWindow
     private TaskCompletionSource<WebSpeechResult>? webSpeech;
     private bool webVoiceAvailable;
 
-    private Flyout CreateLanShareFlyout()
+    private async void Share_Click(object sender, RoutedEventArgs args)
+    {
+        if (ActivatePanel("Share Phoenix")) return;
+        try { await ShowWorkspaceAsync(CreateLanShareDialog()); }
+        catch (Exception error)
+        {
+            DiagnosticLog.Write("lan", $"Share window: {error.GetType().Name}");
+            FullStatus.Text = "The Share window couldn’t be opened.";
+        }
+    }
+
+    private ContentDialog CreateLanShareDialog()
     {
         LanChatServer? qrServer = null;
         var picker = new PhoenixPicker
@@ -53,20 +64,15 @@ public sealed partial class MainWindow
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { toggle, copy } };
         var panel = new StackPanel
         {
-            Width = 280, Spacing = 8,
+            Spacing = 8,
             Children =
             {
-                new TextBlock { Text = "Share Phoenix", FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
                 qr, details, picker, actions, certificate
             }
         };
-        var flyout = new Flyout
-        {
-            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
-            FlyoutPresenterStyle = (Style)Application.Current.Resources["PhoenixFlyoutPresenter"],
-            ShouldConstrainToRootBounds = false,
-            Content = new ScrollViewer { Content = panel, MaxHeight = 440 }
-        };
+        var dialog = WorkspaceDialog("Share Phoenix", new ScrollViewer { Content = panel });
+        dialog.Resources["ContentDialogMaxWidth"] = 420d;
+        dialog.Resources["ContentDialogMaxHeight"] = 560d;
 
         void Update(string? message = null)
         {
@@ -89,7 +95,7 @@ public sealed partial class MainWindow
                 : picker.Items.Count > 0 ? "Start LAN access to show the QR code." : "Connect this PC to a private IPv4 network.");
         }
 
-        flyout.Opening += (_, _) =>
+        dialog.Opened += (_, _) =>
         {
             if (!lanChanging && lanServer is null)
             {
@@ -136,7 +142,8 @@ public sealed partial class MainWindow
             }
         };
         updateLanShare = Update;
-        return flyout;
+        dialog.Closed += (_, _) => { if (updateLanShare == Update) updateLanShare = null; };
+        return dialog;
     }
 
     private async Task RestoreLanAccessAsync()
@@ -278,7 +285,8 @@ public sealed partial class MainWindow
         var saved = (profile.Data.SavedChats ?? []).Select(chat =>
             new WebChatSummary(chat.ChatId, SavedChat.SessionTitle(chat.Turns, chat.CustomTitle))).ToArray();
         return new WebChatState(profile.Data.ChatId, SavedChat.SessionTitle(profile.Data.Turns, profile.Data.CustomTitle),
-            !pending && phase != Phase.Failed, dictationAvailable, webVoiceAvailable, LanWorkerReady, pending, status, messages, saved);
+            !pending && phase != Phase.Failed, dictationAvailable, webVoiceAvailable, LanWorkerReady, pending, status, messages, saved,
+            workspace.AppearanceTheme, workspace.BackgroundEffect, workspace.AppearanceMotion, workspace.BackgroundStrength);
     }
 
     private WebChatSelectionResult SelectWebChat(LanProfile profile, WebChatSelection selection)
@@ -308,9 +316,12 @@ public sealed partial class MainWindow
     {
         if (activeLanProfile != profile || profile.Data.ChatId != request.ChatId ||
             request.UserIndex < 0 || request.UserIndex != profile.Data.Turns.Count - 1 ||
-            profile.Data.Turns[^1].Role != "user" || lookupTurn is not { IsCancellationRequested: false })
+            profile.Data.Turns[^1].Role != "user")
             return false;
-        StopLookup();
+        if (lookupTurn is { IsCancellationRequested: false }) StopLookup();
+        else if (scheduledTurn is { IsCancellationRequested: false } job) job.Cancel();
+        else if (gatekeeperRequest is { Work: GatekeeperWork.Greeting }) StopNpuReply();
+        else return false;
         return true;
     }
 

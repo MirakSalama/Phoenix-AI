@@ -10,7 +10,6 @@ public sealed partial class MainWindow
     private WorkProfiles? workProfiles;
     private ScheduledWorker? warmScheduled;
     private CancellationTokenSource? scheduledTurn;
-    private int? bridgeReplyBudget;
     private readonly Dictionary<ScheduledWorker, (string Role, bool Thinking)> scheduledJobs = [];
 
     private void ReleaseWarmWorker()
@@ -78,21 +77,24 @@ public sealed partial class MainWindow
     }
 
     private async Task<bool> TryScheduleAsync(string text, bool htmlArtifact = false,
-        IReadOnlyList<ChatAttachment>? workbookAttachments = null)
+        IReadOnlyList<ChatAttachment>? workbookAttachments = null, Action<string>? capture = null,
+        InferenceMessage[]? taskMessages = null, CancellationToken taskCancel = default, int? requestedWorkers = null)
     {
         bool workbookReview = workbookAttachments is not null;
         var mode = workbookReview && SelectedWorkMode == WorkMode.Manual ? WorkMode.Smart : SelectedWorkMode;
-        if (!htmlArtifact && (mode == WorkMode.Manual || turnServer is not null))
+        if (capture is not null && mode == WorkMode.Manual) mode = WorkMode.Smart;
+        if (capture is null && !htmlArtifact && (mode == WorkMode.Manual ||
+            !workbookReview && PreferredBackend == LocalBackend.Npu))
         {
             ReleaseWarmWorker();
             return false;
         }
-        var messages = htmlArtifact ? HtmlArtifactMessages() : ModelMessages().ToArray();
+        var messages = taskMessages ?? (htmlArtifact ? HtmlArtifactMessages() : ModelMessages().ToArray());
         if (!htmlArtifact && TurnQuality.MissingSource(messages) is { } missingSource)
         {
             Record(new("Request plan", "Needs clarification"));
             Stats.Text = "Phoenix · Waiting for the requested material";
-            FinishReply(missingSource);
+            if (capture is not null) capture(missingSource); else FinishReply(missingSource);
             return true;
         }
         StopSelectedModel();
@@ -100,8 +102,9 @@ public sealed partial class MainWindow
         bool priorSecondary = secondaryTurn;
         secondaryTurn = true;
         int tokens = WorkScheduler.EstimateTokens(messages);
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
-        scheduledTurn = cancellation;
+        var parentJob = scheduledTurn;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(closing.Token, taskCancel);
+        scheduledTurn = capture is null ? cancellation : parentJob;
         SetPhase(Phase.Thinking, "Choosing a local model and device…");
         var cancel = cancellation.Token;
         ScheduledWorker? writer = null;
@@ -113,16 +116,30 @@ public sealed partial class MainWindow
         string? artifactName = null;
         string? checkedAnswer = null;
         string? checkedCutoff = null;
+        bool WorkerFailure(string reason)
+        {
+            DiagnosticLog.Write("scheduler", reason);
+            if (capture is not null || workbookReview || PreferredBackend != LocalBackend.Auto && !htmlArtifact)
+                return false;
+            scheduledTurn = null;
+            Record(new("Worker team", "Unavailable", reason));
+            FinishReply(reason);
+            return true;
+        }
         try
         {
-            var (intent, size, readiness) = htmlArtifact ? (WorkIntent.Deep, (ReplySize?)ReplySize.Detailed, (RequestReadiness?)null) :
+            var (intent, size, readiness, plannedWorkers) = htmlArtifact
+                ? (WorkIntent.Deep, (ReplySize?)ReplySize.Detailed, (RequestReadiness?)null, (int?)null) :
                 await WorkPlanAsync(text, tokens, cancel, messages);
             bool answeringClarification = TurnHistory.Count >= 2 && TurnHistory[^2].Activity?.Any(item =>
                 item.Name == "Request plan" && item.Status == "Needs clarification") == true;
             if (intent == WorkIntent.Quick && (readiness == RequestReadiness.Blocked || answeringClarification ||
                     !WorkScheduler.CasualOpening().IsMatch(text) && TurnQuality.RefersToContext().IsMatch(text)))
                 intent = WorkIntent.Standard;
-            if (intent == WorkIntent.Quick && turnContext?.Skill is not null) intent = WorkIntent.Standard;
+            if (intent == WorkIntent.Quick && (turnContext?.Skill is not null || turnServer is not null ||
+                WorkScheduler.OutputBudget(text, intent, size, false) > 192)) intent = WorkIntent.Standard;
+            if (intent == WorkIntent.Quick && capture is null && !htmlArtifact && !workbookReview &&
+                !TurnThinkingEnabled && UseFastIngress && await TryGatekeeperQuickReplyAsync(messages, cancel)) return true;
             bool reviewAnswer = !htmlArtifact && (intent is WorkIntent.Deep or WorkIntent.Split or WorkIntent.Verify ||
                 intent != WorkIntent.Support && size is (ReplySize.Detailed or ReplySize.Extended));
             bool planAnswer = !htmlArtifact && (reviewAnswer || intent == WorkIntent.Standard);
@@ -137,7 +154,9 @@ public sealed partial class MainWindow
             if (workbookReview)
                 tokens = WorkScheduler.EstimateTokens(WithSystem(messages, InvestmentWorkbook.DraftFormat));
             cancel.ThrowIfCancellationRequested();
-            int workerLimit = WorkScheduler.WorkerLimit(mode, PreferredBackend, intent, size);
+            int workerLimit = WorkScheduler.WorkerLimit(mode, PreferredBackend, intent, size, plannedWorkers);
+            if (capture is not null && requestedWorkers is { } requestedCount && PreferredBackend == LocalBackend.Auto)
+                workerLimit = Math.Clamp(requestedCount, 1, WorkScheduler.MaxWorkers);
             DiagnosticLog.Write("scheduler", $"Plan: mode={mode}, voice={voiceEnabled}, intent={intent}, worker limit={workerLimit}, html={htmlArtifact}");
             var profiles = workProfiles ??= new WorkProfiles();
             var benchmark = WorkProfiles.Benchmarks();
@@ -154,41 +173,20 @@ public sealed partial class MainWindow
 
             var noteMessages = htmlArtifact && workerLimit > 1 ? HtmlArtifactMessages(forNotes: true) : messages;
             int noteTokens = WorkScheduler.EstimateTokens(noteMessages);
-            var helperTargets = workerLimit > 1
-                ? AvailableWorkTargets(mode, noteTokens, WorkScheduler.NoteOutputTokens + 224, compactContext: true).ToArray() : [];
+            if (retiringWorkers.Count != 0) await WaitForRetiringWorkersAsync(cancel);
             long free = WorkScheduler.AvailableHostBytes();
             long budget = Math.Max(0, free - HostReserve);
             long Cost(WorkTarget target) => warmScheduled is { Alive: true } resident && target == resident.Target
                 ? 0 : target.HostBytes;
-            if (workerLimit > 1 && targets.Length > 0)
+            long replaceable = warmScheduled?.Target.HostBytes ?? 0;
+            if (targets.Length != 0 && targets.All(target => Cost(target) > budget + replaceable) && decisionRouter is not null)
             {
-                // Estimate the lightest eligible team with a writer that can fit the full answer.
-                long requested = targets.Min(target => Cost(target) + helperTargets
-                    .Where(helper => helper.Backend != target.Backend)
-                    .GroupBy(helper => helper.Backend).Select(group => group.Min(helper => helper.HostBytes))
-                    .Order().Take(workerLimit - 1).Sum());
-                if (budget < requested && (decisionRouter is not null || retiringWorkers.Count != 0))
-                {
-                    free = await RecoverHostMemoryAsync(free, releaseWarm: false, cancel);
-                    budget = Math.Max(0, free - HostReserve);
-                }
-            }
-            else if (retiringWorkers.Count != 0)
-            {
-                await WaitForRetiringWorkersAsync(cancel);
-                free = WorkScheduler.AvailableHostBytes();
+                free = await RecoverHostMemoryAsync(free, releaseWarm: false, cancel);
                 budget = Math.Max(0, free - HostReserve);
             }
-            bool ReuseBridge(WorkTarget target) => !htmlArtifact && !workbookReview && !thinkingEnabled && engine is not null && TurnModel == LocalModel.Lfm230 &&
-                target.Model == LocalModel.Lfm230 && target.Backend == LocalBackend.Npu &&
-                (!planAnswer && mode == WorkMode.Smart && workerLimit == 1 || intent is WorkIntent.Quick or WorkIntent.Support || target.HostBytes > budget) &&
-                WorkScheduler.RequiredContext(tokens, output) <= capacity;
-            long replaceable = warmScheduled?.Target.HostBytes ?? 0;
-            var options = targets.Where(target => Cost(target) <= budget + replaceable || ReuseBridge(target)).ToArray();
-            var bridgeTarget = options.FirstOrDefault(ReuseBridge);
-            var ranked = WorkScheduler.Rank(options, intent, profiles, benchmark, warmScheduled?.Target ?? bridgeTarget,
+            var options = targets.Where(target => Cost(target) <= budget + replaceable).ToArray();
+            var ranked = WorkScheduler.Rank(options, intent, profiles, benchmark, warmScheduled?.Target,
                 tokens, outputTokens: output);
-            if (intent == WorkIntent.Quick && output <= 192) ranked = ranked.OrderByDescending(ReuseBridge);
             if (planAnswer)
                 ranked = ranked.OrderByDescending(target => target.Backend != LocalBackend.Npu &&
                     target.Model is not (LocalModel.Lfm230 or LocalModel.Lfm350));
@@ -205,19 +203,6 @@ public sealed partial class MainWindow
                 {
                     free = await RecoverHostMemoryAsync(free, releaseWarm: true, cancel);
                     budget = Math.Max(0, free - HostReserve);
-                }
-                if (ReuseBridge(candidate))
-                {
-                    ReleaseWarmWorker();
-                    bridgeReplyBudget = output;
-                    if (ShouldBoostNpu(intent, tokens, output, thinking: false))
-                    {
-                        bridgePowerBoost = true;
-                        await StartNpuBoostAsync();
-                        cancel.ThrowIfCancellationRequested();
-                    }
-                    DiagnosticLog.Write("scheduler", $"Reusing Lfm230/NPU: {intent}; answer size={size?.ToString() ?? "estimated"}; prompt≈{tokens}; reply budget={output}; capacity={capacity}");
-                    return false;
                 }
                 long cost = Cost(candidate);
                 if (cost > budget) continue;
@@ -256,8 +241,7 @@ public sealed partial class MainWindow
                     FinishReply("I couldn’t load a local model with enough memory and context to generate the HTML file.");
                     return true;
                 }
-                DiagnosticLog.Write("scheduler", "Using manual route because no candidate fits the current budget.");
-                return false;
+                return WorkerFailure("I couldn’t load a local worker with enough memory and context for this request.");
             }
             thinking = thinkingEnabled && SupportsThinking(best.Model);
             string reason = intent switch
@@ -288,7 +272,7 @@ public sealed partial class MainWindow
                         warmScheduled = writer;
                         writer = null;
                     }
-                    FinishReply(question);
+                    if (capture is not null) capture(question); else FinishReply(question);
                     return true;
                 }
                 if (plan is { Items.Length: > 0 })
@@ -306,53 +290,44 @@ public sealed partial class MainWindow
                 if (!reviewAnswer && plan is { NeedsReview: true })
                 {
                     reviewAnswer = true;
-                    if (workerLimit == 1 && PreferredBackend == LocalBackend.Auto)
-                    {
+                    if (workerLimit == 1 && plannedWorkers is null && requestedWorkers is null && PreferredBackend == LocalBackend.Auto)
                         workerLimit = 2;
-                        helperTargets = AvailableWorkTargets(mode, noteTokens, WorkScheduler.NoteOutputTokens + 224,
-                            compactContext: true).ToArray();
-                    }
                 }
             }
-            if (workerLimit > 1)
+            if (!writer.Alive) writer = await ReloadScheduledWorkerAsync(writer, cancel);
+            if (workerLimit > 1 && HasNoteRoom(best, noteTokens))
             {
+                var candidates = AvailableWorkTargets(mode, noteTokens, WorkScheduler.NoteOutputTokens + 224,
+                    compactContext: true).ToArray();
+                var rankedHelpers = WorkScheduler.Rank(candidates, WorkIntent.Standard, profiles, benchmark,
+                    warm: null, promptTokens: noteTokens, concurrent: true, outputTokens: WorkScheduler.NoteOutputTokens);
+                if (reviewAnswer)
+                    rankedHelpers = rankedHelpers.OrderByDescending(target =>
+                        target.Model is not (LocalModel.Lfm230 or LocalModel.Lfm350));
+                var preference = rankedHelpers.ToArray();
+                // Probe once with the writer resident. Each additional process spends from this same snapshot.
+                var devices = candidates.Any(target => target.Gpu is not null)
+                    ? await LocalEngine.ProbeGpusAsync(project, cancel) : [];
+                cancel.ThrowIfCancellationRequested();
+                var freeOnDevice = devices.ToDictionary(gpu => gpu.Id, gpu => (long)gpu.FreeMiB << 20);
                 long afterWriter = WorkScheduler.AvailableHostBytes();
-                var candidates = helperTargets.Where(target => target.Backend != best.Backend).ToArray();
-                var minimums = candidates.GroupBy(target => target.ShortDevice)
-                    .Select(group => (Device: group.Key, Bytes: group.Min(target => target.HostBytes))).ToArray();
-                long requested = minimums.Select(target => target.Bytes).Order().Take(workerLimit - 1).Sum();
                 long remaining = Math.Min(budget - writerCost, Math.Max(0, afterWriter - HostReserve));
-                if (HasNoteRoom(best, noteTokens) && remaining < requested && !decisionActive && decisionRouter is not null)
+                var chosen = WorkScheduler.SelectHelpers(best, preference, workerLimit - 1, remaining, freeOnDevice);
+                if (chosen.Length < workerLimit - 1 && !decisionActive && decisionRouter is not null &&
+                    WorkScheduler.SelectHelpers(best, preference, workerLimit - 1, long.MaxValue, freeOnDevice).Length > chosen.Length)
                 {
                     long after = await RecoverHostMemoryAsync(afterWriter, releaseWarm: false, cancel);
-                    // When the writer is already resident, only fresh measured headroom is available.
-                    remaining = Math.Max(0, after - HostReserve);
+                    remaining = Math.Min(remaining + Math.Max(0, after - afterWriter), Math.Max(0, after - HostReserve));
+                    chosen = WorkScheduler.SelectHelpers(best, preference, workerLimit - 1, remaining, freeOnDevice);
                 }
-                string requirements = minimums.Length == 0 ? "no eligible helper devices" :
-                    string.Join(", ", minimums.Select(target => $"{target.Device} {InMiB(target.Bytes)} MiB"));
-                DiagnosticLog.Write("memory", $"Helper headroom: {InMiB(remaining)} MiB; lightest eligible models: {requirements}.");
-                if (HasNoteRoom(best, noteTokens))
+                DiagnosticLog.Write("memory", $"Helper headroom: {InMiB(remaining)} MiB; " +
+                    string.Join(", ", devices.Select(gpu => $"{gpu.Name} {gpu.FreeMiB} MiB available")));
+                foreach (var target in chosen)
                 {
-                    var used = new HashSet<LocalBackend>();
-                    var rankedHelpers = WorkScheduler.Rank(candidates, WorkIntent.Standard, profiles, benchmark,
-                        warm: null, promptTokens: noteTokens, concurrent: true, outputTokens: WorkScheduler.NoteOutputTokens);
-                    if (reviewAnswer)
-                        rankedHelpers = rankedHelpers.OrderByDescending(target => target.Backend != LocalBackend.Npu &&
-                            target.Model is not (LocalModel.Lfm230 or LocalModel.Lfm350));
-                    foreach (var target in rankedHelpers)
+                    try { helpers.Add(new ScheduledWorker(project, target)); }
+                    catch (Exception error) when (!cancel.IsCancellationRequested)
                     {
-                        if (target.HostBytes > remaining || used.Contains(target.Backend)) continue;
-                        try
-                        {
-                            helpers.Add(new ScheduledWorker(project, target));
-                            used.Add(target.Backend);
-                            remaining -= target.HostBytes;
-                            if (helpers.Count + 1 == workerLimit) break;
-                        }
-                        catch (Exception error) when (!cancel.IsCancellationRequested)
-                        {
-                            DiagnosticLog.Write("scheduler", $"Helper unavailable on {target.ShortDevice}: {error.GetType().Name}");
-                        }
+                        DiagnosticLog.Write("scheduler", $"Helper unavailable on {target.ShortDevice}: {error.GetType().Name}");
                     }
                 }
             }
@@ -362,8 +337,8 @@ public sealed partial class MainWindow
             string? contributor = null;
             ScheduledWorker? reviewer = null;
             int limit = htmlArtifact || workbookReview ? output : WorkScheduler.OutputBudget(text, intent, size, thinking);
-            Action<JsonElement>? stream = htmlArtifact || workbookReview || reviewAnswer ? null : AppendLocalChunk;
-            if ((best.Backend == LocalBackend.Npu || helpers.Any(helper => helper.Target.Backend == LocalBackend.Npu)) &&
+            Action<JsonElement>? stream = capture is not null || htmlArtifact || workbookReview || reviewAnswer ? null : AppendLocalChunk;
+            if (capture is null && (best.Backend == LocalBackend.Npu || helpers.Any(helper => helper.Target.Backend == LocalBackend.Npu)) &&
                 ShouldBoostNpu(intent, tokens, limit, thinking))
             {
                 scheduledPowerBoost = true;
@@ -371,6 +346,9 @@ public sealed partial class MainWindow
                 cancel.ThrowIfCancellationRequested();
             }
             DiagnosticLog.Write("scheduler", $"Assigned {helpers.Count + 1}/{workerLimit} workers after memory and device checks.");
+            Record(new("Worker team", "Assigned", $"{helpers.Count + 1}/{workerLimit} workers · " +
+                string.Join(" + ", helpers.Select(helper => helper.Target).Prepend(best)
+                    .Select(target => $"{ModelName(target.Model)} / {target.ShortDevice}"))));
             if (helpers.Count > 0)
             {
                 SetPhase(Phase.Thinking, $"Parallel · {string.Join(" + ", new[] { best.ShortDevice }.Concat(helpers.Select(helper => helper.Target.ShortDevice)))}");
@@ -404,6 +382,7 @@ public sealed partial class MainWindow
                 }
                 var notes = await Task.WhenAll(jobs);
                 cancel.ThrowIfCancellationRequested();
+                DiagnosticLog.Write("scheduler", $"Returned notes from {notes.Count(note => !string.IsNullOrWhiteSpace(note))}/{team.Length} workers.");
 
                 var evidence = new List<string>();
                 var credited = new List<string>();
@@ -431,6 +410,7 @@ public sealed partial class MainWindow
                 foreach (var helper in helpers.Where(helper => helper != reviewer)) RetireWorker(helper);
                 helpers.RemoveAll(helper => helper != reviewer);
             }
+            if (!writer.Alive) writer = await ReloadScheduledWorkerAsync(writer, cancel);
             SetPhase(Phase.Thinking, finalMessages == messages ? $"{finishedLabel} · {reason}" : $"Combining on {best.ShortDevice}");
             localStream.Clear();
             lastStreamUpdate = 0;
@@ -474,8 +454,12 @@ public sealed partial class MainWindow
             if (!closing.IsCancellationRequested)
             {
                 scheduledTurn = null;
-                if (activeLanProfile is null && string.IsNullOrWhiteSpace(Prompt.Text)) Prompt.Text = text;
-                TurnError("Stopped local processing.");
+                if (capture is not null) capture("Local processing stopped before completion.");
+                else
+                {
+                    if (activeLanProfile is null && string.IsNullOrWhiteSpace(Prompt.Text)) Prompt.Text = text;
+                    TurnError("Stopped local processing.");
+                }
             }
             return true;
         }
@@ -491,9 +475,8 @@ public sealed partial class MainWindow
                     : $"Saved {artifactName}. Use Open HTML file in the chat to view it.");
                 return true;
             }
-            DiagnosticLog.Write("scheduler", $"Falling back to manual route: {error.GetType().Name} · {error.Message}");
-            if (currentReply is not null) SetReplyText("…");
-            return false;
+            DiagnosticLog.Write("scheduler", $"Worker failed: {error.GetType().Name} · {error.Message}");
+            return WorkerFailure("The local worker stopped before it could finish this request.");
         }
         finally
         {
@@ -501,10 +484,15 @@ public sealed partial class MainWindow
             foreach (var helper in helpers) RetireWorker(helper);
             if (scheduledPowerBoost) await npuPower.ApplyAsync(null);
             secondaryTurn = priorSecondary;
-            scheduledTurn = null;
+            scheduledTurn = capture is null ? null : parentJob;
         }
-        if (closing.IsCancellationRequested) return true;
-        if (artifactName is not null)
+            if (closing.IsCancellationRequested) return true;
+        if (capture is not null)
+        {
+            capture(checkedAnswer ?? result!.Value.GetProperty("response").GetString() ?? "");
+            Record(new("Worker task", ReplyCutoff(result!.Value) is null && checkedCutoff is null ? "Completed" : "Incomplete"));
+        }
+        else if (artifactName is not null)
             FinishReply($"Saved {artifactName}. Use Open HTML file in the chat to view it.");
         else if (workbookReview)
             FinishReply(checkedAnswer!);
@@ -512,6 +500,18 @@ public sealed partial class MainWindow
             FinishLocalReply(checkedAnswer ?? result!.Value.GetProperty("response").GetString() ?? "",
                 checkedAnswer is null ? ReplyCutoff(result!.Value) : checkedCutoff);
         return true;
+    }
+
+    private async Task<ScheduledWorker> ReloadScheduledWorkerAsync(ScheduledWorker retired, CancellationToken cancel)
+    {
+        var target = retired.Target;
+        RetireWorker(retired);
+        await WaitForRetiringWorkersAsync(cancel);
+        var replacement = new ScheduledWorker(project, target);
+        try { await replacement.ReadyAsync(cancel); }
+        catch { RetireWorker(replacement); throw; }
+        Record(new("Worker recovery", "Reloaded", $"{ModelName(target.Model)} · {target.ShortDevice} after a timed-out pass"));
+        return replacement;
     }
 
     private string VerifyWorkbookDraft(string request, IReadOnlyList<ChatAttachment> attachments, string? draft)
@@ -536,12 +536,12 @@ public sealed partial class MainWindow
     private async Task<WorkIntent> WorkIntentAsync(string text, int tokens, CancellationToken cancel) =>
         (await WorkPlanAsync(text, tokens, cancel)).Intent;
 
-    private async Task<(WorkIntent Intent, ReplySize? Size, RequestReadiness? Readiness)> WorkPlanAsync(
+    private async Task<(WorkIntent Intent, ReplySize? Size, RequestReadiness? Readiness, int? Workers)> WorkPlanAsync(
         string text, int tokens, CancellationToken cancel, InferenceMessage[]? messages = null)
     {
         var inferred = WorkScheduler.Infer(text, tokens);
         if (WorkScheduler.CasualOpening().IsMatch(text) || inferred == WorkIntent.Support || !workspace.UseDecisionRouter || decisionUnavailable ||
-            !DecisionRouter.IsInstalled(project)) return (inferred, null, null);
+            !DecisionRouter.IsInstalled(project)) return (inferred, null, null, null);
         try
         {
             decisionRouter ??= new DecisionRouter(project);
@@ -556,11 +556,11 @@ public sealed partial class MainWindow
                     previous = recent.SkipLast(1).Select(message => LocalWorkspace.Limit(message.Content, 320)).ToArray()
                 });
             }
-            var (classified, size, readiness) = await decisionRouter.ClassifyWorkAsync(routingInput, cancel);
+            var (classified, size, readiness, workers) = await decisionRouter.ClassifyWorkAsync(routingInput, cancel);
             var intent = classified is null || inferred is WorkIntent.Split or WorkIntent.Verify ||
                 tokens > 1600 && classified == WorkIntent.Quick ? inferred : classified.Value;
-            DiagnosticLog.Write("scheduler", $"Work intent {intent} (d1={classified?.ToString() ?? "uncertain"}); answer size={size?.ToString() ?? "uncertain"}; readiness={readiness?.ToString() ?? "uncertain"}");
-            return (intent, size, readiness);
+            DiagnosticLog.Write("scheduler", $"Work intent {intent} (d1={classified?.ToString() ?? "uncertain"}); answer size={size?.ToString() ?? "uncertain"}; readiness={readiness?.ToString() ?? "uncertain"}; d1 workers={workers?.ToString() ?? "estimated"}");
+            return (intent, size, readiness, workers);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
@@ -572,9 +572,9 @@ public sealed partial class MainWindow
         {
             decisionRouter?.Dispose();
             decisionRouter = null;
-            decisionUnavailable = true;
+            BackOffDecisionRouter();
             DiagnosticLog.Write("scheduler", $"Work classification unavailable: {error.GetType().Name}");
-            return (inferred, null, null);
+            return (inferred, null, null, null);
         }
         finally { SetDecisionActivity(false); }
     }
@@ -586,11 +586,13 @@ public sealed partial class MainWindow
         int required = WorkScheduler.RequiredContext(prompt, output);
         foreach (var model in mode == WorkMode.SameModel ? new[] { selectedModel } : Enum.GetValues<LocalModel>())
         {
+            if (model == LocalModel.Lfm230 && pin == LocalBackend.Auto && mode is WorkMode.Smart or WorkMode.Parallel) continue;
             if (model == LocalModel.Gemma && mode != WorkMode.SameModel &&
                 (mode != WorkMode.Manual || selectedModel != model)) continue;
             foreach (var backend in new[] { LocalBackend.Npu, LocalBackend.Integrated, LocalBackend.Discrete, LocalBackend.Cpu })
             {
                 if ((pin != LocalBackend.Auto && backend != pin) || !CanUse(model, backend)) continue;
+                if (backend == LocalBackend.Npu && (pin != LocalBackend.Npu || model == LocalModel.Lfm230)) continue;
                 int limit = backend == LocalBackend.Npu ? model == LocalModel.Lfm230 ? capacity : 1024 : compactContext ? 1024 : 4096;
                 int maximum = ModelLibrary.IsBuiltIn(model) ? 131072 : 4096;
                 while (backend != LocalBackend.Npu && limit < required && limit < maximum) limit *= 2;
@@ -598,14 +600,19 @@ public sealed partial class MainWindow
                 long bytes;
                 try { bytes = LocalEngine.ModelBytes(project, model, backend); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
-                var device = GpuFor(backend);
                 int largest = limit;
                 while (backend != LocalBackend.Npu && largest < contextGoal && largest < maximum) largest *= 2;
-                for (int offered = largest; offered >= limit; offered /= 2)
+                IEnumerable<GpuDevice?> devices = [null];
+                if (backend is LocalBackend.Integrated or LocalBackend.Discrete)
+                    devices = gpus.Where(gpu => gpu.Integrated == (backend == LocalBackend.Integrated));
+                foreach (var device in devices)
                 {
-                    var target = new WorkTarget(model, backend, device, bytes, offered);
-                    if (target.Gpu is not { } gpu || target.DeviceBytes <= (gpu.FreeMiB * 1L << 20))
-                        yield return target;
+                    for (int offered = largest; offered >= limit; offered /= 2)
+                    {
+                        var target = new WorkTarget(model, backend, device, bytes, offered);
+                        if (device is null || compactContext || target.DeviceBytes <= (long)device.FreeMiB << 20)
+                            yield return target;
+                    }
                 }
             }
         }
@@ -637,11 +644,16 @@ public sealed partial class MainWindow
             var notes = await RunScheduledAsync(worker, input, budget, false, role, true, null, cancel,
                 autoContinue: weight > 0, timeoutSeconds: weight > 0 ? 90 : 45);
             string? content = notes.GetProperty("response").GetString();
-            return ReplyCutoff(notes) is null ? content : LocalEngine.CompletePrefix(content ?? "");
+            bool trimmed = ReplyCutoff(notes) is not null;
+            string? usable = trimmed ? LocalEngine.CompletePrefix(content ?? "") : content;
+            DiagnosticLog.Write("scheduler", $"Note {role} on {worker.Target.Model}/{worker.Target.ShortDevice} " +
+                $"pid={worker.ProcessId} usable={!string.IsNullOrWhiteSpace(usable)} trimmed={trimmed}");
+            return usable;
         }
         catch (Exception error) when (!cancel.IsCancellationRequested)
         {
-            DiagnosticLog.Write("scheduler", $"{role} unavailable on {worker.Target.ShortDevice}: {error.GetType().Name}");
+            DiagnosticLog.Write("scheduler", $"Note {role} on {worker.Target.Model}/{worker.Target.ShortDevice} " +
+                $"pid={worker.ProcessId} usable=False error={error.GetType().Name}");
             return null;
         }
     }
@@ -654,7 +666,7 @@ public sealed partial class MainWindow
         deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds ?? (concurrent ? 45 : 240)));
         bool cold = !worker.HasRequestedReply;
         TrackWorker(worker, role, thinking);
-        DiagnosticLog.Write("scheduler", $"{role} on {worker.Target.Model}/{worker.Target.ShortDevice}");
+        DiagnosticLog.Write("scheduler", $"{role} on {worker.Target.Model}/{worker.Target.ShortDevice} pid={worker.ProcessId}");
         try
         {
             await worker.ReadyAsync(deadline.Token);

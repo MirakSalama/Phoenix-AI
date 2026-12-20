@@ -47,7 +47,7 @@ internal static class ModelBenchmark
     }
 
     internal static async Task<BenchmarkResult> RunAsync(string project, BenchmarkTarget target,
-        Action<string> status, CancellationToken cancel)
+        Action<string> status, CancellationToken cancel, bool quickNpuCheck = false)
     {
         if (!target.Supported) return Failed(target, target.Backend == LocalBackend.Npu
             ? "The XDNA 1 checkpoint or its compiled programs are missing."
@@ -55,6 +55,7 @@ internal static class ModelBenchmark
         var events = Channel.CreateUnbounded<JsonElement>();
         var load = Stopwatch.StartNew();
         LocalEngine? worker = null;
+        string? startupStatus = null;
         int requestId = 0;
         bool lfm3Npu = target.Model == LocalModel.Lfm3 && target.Backend == LocalBackend.Npu;
         int checkBudget = lfm3Npu ? 128 : 16;
@@ -65,10 +66,21 @@ internal static class ModelBenchmark
                 if (message.GetProperty("kind").GetString() != "chunk") events.Writer.TryWrite(message);
             }, error => events.Writer.TryComplete(new InvalidOperationException(error)),
                 target.Model, target.Gpu, cpuOnly: target.CpuOnly, benchmark: true);
-            var ready = await WaitForAsync("ready", null, TimeSpan.FromMinutes(5));
+            var ready = await WaitForAsync("ready", null, quickNpuCheck ? TimeSpan.FromSeconds(45) : TimeSpan.FromMinutes(5));
             if (ready.TryGetProperty("npu", out var npu) && !npu.GetBoolean())
-                return Failed(target, "The NPU worker did not initialize.");
+                return Failed(target, startupStatus ?? "The NPU worker did not initialize.");
             double loadSeconds = load.Elapsed.TotalSeconds;
+            if (quickNpuCheck)
+            {
+                status("Checking NPU inference…");
+                var test = await Reply("Say hello in one short sentence.", 16);
+                string? device = test.GetProperty("device").GetString();
+                if (device is null || !device.Contains("NPU", StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrWhiteSpace(test.GetProperty("response").GetString()))
+                    return Failed(target, "The test did not return a visible reply from the NPU.");
+                return new(target.Model, target.ModelName, device, null, 0, 0, FirstTokenMs(test),
+                    test.GetProperty("generated_tokens").GetInt32(), loadSeconds, null, target.Backend);
+            }
             status("Warm-up");
             await TryShortReply("Say hello in one short sentence.");
             int correct = 0;
@@ -119,7 +131,7 @@ internal static class ModelBenchmark
             int id = ++requestId;
             worker!.Send(new { kind = "chat", id, max_tokens = tokens, thinking = false,
                 messages = new[] { new { role = "user", content = prompt } } });
-            return await WaitForAsync("reply", id, TimeSpan.FromMinutes(2));
+            return await WaitForAsync("reply", id, quickNpuCheck ? TimeSpan.FromSeconds(15) : TimeSpan.FromMinutes(2));
         }
 
         async Task<JsonElement?> TryShortReply(string prompt)
@@ -138,7 +150,10 @@ internal static class ModelBenchmark
                 var kind = message.GetProperty("kind").GetString();
                 if (kind == "fatal") throw new InvalidOperationException(message.GetProperty("text").GetString());
                 if (kind == "status" && id is null)
-                    status(message.GetProperty("text").GetString() ?? "Loading model");
+                {
+                    startupStatus = message.GetProperty("text").GetString() ?? "Loading model";
+                    status(startupStatus);
+                }
                 if (id is int current && (!message.TryGetProperty("id", out var incoming) || incoming.GetInt32() != current))
                     continue;
                 if (kind == "error")

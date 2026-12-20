@@ -6,6 +6,14 @@
 
 [![CI on main](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml?query=branch%3Amain)
 
+## Phoenix Core 1.0 for desktop and terminal
+
+The Windows app and [terminal](apps/phoenix_terminal/) can use [Phoenix Core 1.0](https://github.com/MirakSalama/phoenix-core) for NPU text chat. The terminal can start a local worker on demand or use an explicitly configured gateway. The desktop keeps manual CPU and GPU choices. This source update is separate from the portable preview download.
+
+Phoenix AI and Bionic returned matching answers on both turns of the LFM3 check. [Validation and limits](https://github.com/MirakSalama/phoenix-core/blob/main/Phoenix%20Core/qa/consolidation-1.0/RESULTS.md).
+
+## Project overview
+
 **Local AI that puts every chip to work.**
 
 Phoenix AI is an experimental **local AI chat and voice app for Windows** built around the **first-generation AMD XDNA 1 NPU** in Ryzen AI Phoenix and Hawk Point laptops. It started as a way to put an overlooked, “orphaned” laptop NPU to work.

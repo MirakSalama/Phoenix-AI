@@ -15,12 +15,11 @@ public sealed partial class MainWindow
 {
     private async void Workspace_Click(object sender, RoutedEventArgs args)
     {
-        if (settingsOpen || phase is not (Phase.Ready or Phase.Failed)) return;
-        settingsOpen = true;
+        if (ActivatePanel("Models & Tools") || settingsOpen || phase is not (Phase.Ready or Phase.Failed)) return;
         try
         {
             if (workspaceUsable) await ShowToolsAsync();
-            else await WorkspaceDialog("Models & Tools", Wrapped("The local workspace couldn’t be opened. Check the diagnostic logs.")).ShowAsync();
+            else await ShowWorkspaceAsync(WorkspaceDialog("Models & Tools", Wrapped("The local workspace couldn’t be opened. Check the diagnostic logs.")));
         }
         catch (Exception error)
         {
@@ -29,19 +28,16 @@ public sealed partial class MainWindow
         }
         finally
         {
-            settingsOpen = false;
             WorkspaceButton.Focus(FocusState.Programmatic);
         }
     }
 
     private async Task ShowToolsAsync()
     {
-        var size = Surface.XamlRoot.Size;
-        double width = Math.Clamp(size.Width - 80, 264, 740);
-        double height = Math.Clamp(size.Height - 188, 190, 495);
         var root = new Grid { ColumnSpacing = 14 };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width < 460 ? 103 : 143) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(143) });
         root.ColumnDefinitions.Add(new ColumnDefinition());
+        root.SizeChanged += (_, args) => root.ColumnDefinitions[0].Width = new GridLength(args.NewSize.Width < 460 ? 103 : 143);
 
         var nav = new ListView { SelectionMode = ListViewSelectionMode.Single, Padding = new Thickness(2, 4, 2, 4) };
         AutomationProperties.SetName(nav, "Tool categories");
@@ -57,13 +53,13 @@ public sealed partial class MainWindow
 
         var catalog = new PivotItem { Header = "Get New Models", Margin = new Thickness(0) };
         var library = new PivotItem { Header = "Manage Models", Margin = new Thickness(0) };
-        var tabs = new Pivot { Width = width, Height = height, Items =
+        var tabs = new Pivot { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Items =
         {
             catalog, library, new PivotItem { Header = "Tools", Content = root, Margin = new Thickness(0) }
         } };
         var dialog = WorkspaceDialog("Models & Tools", tabs);
-        dialog.Resources["ContentDialogMaxWidth"] = width + 60;
-        dialog.Resources["ContentDialogMaxHeight"] = size.Height - 8;
+        dialog.Resources["ContentDialogMaxWidth"] = 840d;
+        dialog.Resources["ContentDialogMaxHeight"] = 700d;
         bool busy = false;
         void SetBusy(bool running)
         {
@@ -105,7 +101,7 @@ public sealed partial class MainWindow
         {
             if (!busy && ReferenceEquals(tabs.SelectedItem, library)) library.Content = BuildModelLibrary(SetBusy);
         };
-        await dialog.ShowAsync();
+        await ShowWorkspaceAsync(dialog);
     }
 
     private FrameworkElement BuildMemoryTools(Action<bool> busy)

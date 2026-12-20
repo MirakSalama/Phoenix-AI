@@ -23,6 +23,10 @@ internal sealed partial class LocalWorkspace
     public bool UseDecisionRouter { get; set; } = true;
     public NpuPowerPolicy NpuPower { get; set; }
     public PhoenixTone Personality { get; set; } = PhoenixTone.Friendly;
+    public string AppearanceTheme { get; set; } = "dark";
+    public string BackgroundEffect { get; set; } = "aurora";
+    public bool AppearanceMotion { get; set; } = true;
+    public double BackgroundStrength { get; set; } = 0.75;
     public List<MemoryNote> Memory { get; init; } = [];
     public List<LocalSkill> Skills { get; init; } = [];
     public List<KnowledgeFile> Knowledge { get; init; } = [];
@@ -162,7 +166,7 @@ internal sealed partial class LocalWorkspace
             .Any(trigger => Regex.IsMatch(query, @"(?<![\p{L}\p{N}])" + Regex.Escape(trigger) + @"(?![\p{L}\p{N}])",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
 
-    internal string Apply(WorkspaceRequest request, Func<bool> save)
+    internal string Apply(WorkspaceRequest request, Func<bool> save, Func<string[], float[]?>? similarity = null)
     {
         string name = request.Name;
         string text = request.Text;
@@ -208,7 +212,7 @@ internal sealed partial class LocalWorkspace
                     if (previous is not null) Knowledge.Insert(documentIndex, previous);
                 }, previous is null ? $"Saved “{name}” to your private knowledge collection." : $"Updated “{name}” in your private knowledge collection.");
             case WorkspaceAction.SearchKnowledge:
-                var excerpts = FindPassages(name).ToArray();
+                var excerpts = FindPassages(name, similarity: similarity).ToArray();
                 return excerpts.Length == 0 ? "I found no matching passages in your saved documents."
                     : string.Join("\n\n", excerpts.Select(item => $"[Document: {item.Name}]\n{item.Text.Trim()}"));
             case WorkspaceAction.CreateEntry:
@@ -283,22 +287,45 @@ internal sealed partial class LocalWorkspace
         return "I couldn’t save that change.";
     }
 
-    private IEnumerable<(string Name, string Text, int Number, double Score)> FindPassages(string query, string? localReference = null)
+    private IEnumerable<(string Name, string Text, int Number, double Score)> FindPassages(string query,
+        string? localReference = null, Func<string[], float[]?>? similarity = null)
     {
         var terms = Terms(query).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (localReference is not null) terms.UnionWith(Terms(localReference));
-        return Knowledge.SelectMany(file => Search(file, terms))
-            .Where(item => item.Score > 0).OrderByDescending(item => item.Score).Take(2);
+        var keyword = Knowledge.SelectMany(file => Search(file, terms))
+            .Where(item => item.Score > 0).OrderByDescending(item => item.Score).Take(2).ToArray();
+        if (similarity is null || Knowledge.Count == 0 || terms.Count == 0) return keyword;
+
+        const int maxPassages = 512;
+        int perDocument = maxPassages / Knowledge.Count;
+        var candidates = Knowledge.SelectMany(file =>
+        {
+            var passages = Index(file);
+            int count = Math.Min(passages.Count, perDocument);
+            return Enumerable.Range(0, count)
+                .Select(i => passages[(int)((long)i * passages.Count / count)])
+                .Select(passage => (file.Name, passage.Text, passage.Number));
+        }).ToArray();
+        if (candidates.Length == 0) return keyword;
+        var semantic = similarity([Limit(query, 1400) + (localReference is null ? "" : "\n" + Limit(localReference, 700)),
+            .. candidates.Select(item => item.Text)]);
+        if (semantic is null || semantic.Length != candidates.Length) return keyword;
+        return candidates.Select((item, i) => (item.Name, item.Text, item.Number, Score: (double)semantic[i]))
+            .Where(item => item.Score >= 0.36)
+            .Select(item => (item.Name, item.Text, item.Number,
+                Score: item.Score + (keyword.Any(hit => hit.Name == item.Name && hit.Number == item.Number) ? 0.05 : 0)))
+            .OrderByDescending(item => item.Score)
+            .Concat(keyword).DistinctBy(item => (item.Name, item.Number)).Take(2);
     }
 
     internal WorkspaceContext BuildContext(string query, LocalSkill? skill, bool forceKnowledge, bool forceMemory = false,
-        string? localReference = null)
+        string? localReference = null, Func<string[], float[]?>? similarity = null)
     {
         var terms = Terms(query).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var notes = terms.Count > 0 ? FindMemories(query).Take(3).Select(note => Limit(note.Text, 135)).ToArray() : [];
         if (forceMemory && notes.Length == 0)
             notes = Memory.TakeLast(8).Select(note => Limit(note.Text, 135)).ToArray();
-        var passages = FindPassages(query, localReference).ToArray();
+        var passages = FindPassages(query, localReference, similarity).ToArray();
         var sections = new List<string>();
         if (skill is not null) sections.Add(SkillContext(skill, query));
         if (notes.Length > 0) sections.Add("Saved user notes:\n- " + string.Join("\n- ", notes));
@@ -340,6 +367,18 @@ internal sealed partial class LocalWorkspace
     private IEnumerable<(string Name, string Text, int Number, double Score)> Search(KnowledgeFile file, HashSet<string> terms)
     {
         if (terms.Count == 0) yield break;
+        var title = Terms(file.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int titleScore = terms.Count(title.Contains);
+        foreach (var passage in Index(file))
+        {
+            int hits = terms.Sum(term => Math.Min(2, passage.Terms.GetValueOrDefault(term)));
+            if (hits > 0 || (titleScore > 0 && passage.Number == 1))
+                yield return (file.Name, passage.Text, passage.Number, (hits + 2 * titleScore) / Math.Sqrt(25 + passage.WordCount));
+        }
+    }
+
+    private List<IndexedPassage> Index(KnowledgeFile file)
+    {
         if (!index.TryGetValue(file.Id, out var passages))
         {
             passages = Passages(file.Text).Select((text, number) =>
@@ -350,14 +389,7 @@ internal sealed partial class LocalWorkspace
             }).ToList();
             index[file.Id] = passages;
         }
-        var title = Terms(file.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        int titleScore = terms.Count(title.Contains);
-        foreach (var passage in passages)
-        {
-            int hits = terms.Sum(term => Math.Min(2, passage.Terms.GetValueOrDefault(term)));
-            if (hits > 0 || (titleScore > 0 && passage.Number == 1))
-                yield return (file.Name, passage.Text, passage.Number, (hits + 2 * titleScore) / Math.Sqrt(25 + passage.WordCount));
-        }
+        return passages;
     }
 
     internal void RemoveDocument(KnowledgeFile file)

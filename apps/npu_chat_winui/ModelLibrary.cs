@@ -33,6 +33,21 @@ internal static class ModelLibrary
     }
 
     internal static bool ReadOnly { get; private set; }
+    // Resolve only for reading metadata. Deletes and imports must retain the Phoenix alias.
+    internal static FileInfo? ModelFile(string path)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            if (file.LinkTarget is not null)
+                file = file.ResolveLinkTarget(returnFinalTarget: true) as FileInfo;
+            return file is { Exists: true } ? file : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    internal static bool HasFile(string path) => ModelFile(path) is not null;
+
     private static string ManifestPath => Path.Combine(root, "phoenix-models.json");
     internal static bool IsBuiltIn(LocalModel model) => Array.IndexOf(BuiltIns, model) >= 0;
     internal static Entry? Find(LocalModel model) => manifest.Entries.FirstOrDefault(entry => entry.Id == (int)model);

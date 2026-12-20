@@ -47,10 +47,12 @@ public sealed partial class MainWindow
         {
             bool automatic = (WorkMode)mode.SelectedIndex is WorkMode.Smart or WorkMode.Parallel;
             model.IsEnabled = !automatic;
-            thinking.IsEnabled = automatic || model.SelectedIndex >= 0 && SupportsThinking(modelChoices[model.SelectedIndex]);
+            thinking.IsEnabled = !(LocalEngine.CoreEnabled && device.SelectedIndex == (int)LocalBackend.Npu) &&
+                (automatic || model.SelectedIndex >= 0 && SupportsThinking(modelChoices[model.SelectedIndex]));
         }
         mode.SelectionChanged += (_, _) => Update();
         model.SelectionChanged += (_, _) => Update();
+        device.SelectionChanged += (_, _) => Update();
         Update();
 
         void Apply()

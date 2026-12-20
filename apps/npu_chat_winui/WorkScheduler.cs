@@ -112,14 +112,49 @@ internal static partial class WorkScheduler
     internal const int NoteOutputTokens = 128;
     internal const int ContextReserve = 128;
 
-    internal static int WorkerLimit(WorkMode mode, LocalBackend device, WorkIntent intent, ReplySize? size)
+    internal static int WorkerLimit(WorkMode mode, LocalBackend device, WorkIntent intent, ReplySize? size, int? planned = null)
     {
         if (device != LocalBackend.Auto || mode == WorkMode.Manual || intent is WorkIntent.Quick or WorkIntent.Support)
             return 1;
-        if (mode is WorkMode.Parallel or WorkMode.SameModel || intent == WorkIntent.Split) return MaxWorkers;
-        if (intent is WorkIntent.Deep or WorkIntent.Verify || size is ReplySize.Detailed or ReplySize.Extended)
+        if (mode is WorkMode.Parallel or WorkMode.SameModel) return MaxWorkers;
+        if (planned is >= 1 and <= MaxWorkers) return planned.Value;
+        if (intent is WorkIntent.Deep or WorkIntent.Split) return MaxWorkers;
+        if (intent == WorkIntent.Verify || size is ReplySize.Detailed or ReplySize.Extended)
             return size == ReplySize.Extended ? 3 : 2;
         return 1;
+    }
+
+    // The writer is already resident when these free RAM and GPU budgets are measured.
+    internal static WorkTarget[] SelectHelpers(WorkTarget writer, IReadOnlyList<WorkTarget> ranked, int count,
+        long freeHost, IReadOnlyDictionary<string, long> freeDeviceBytes)
+    {
+        int limit = Math.Clamp(count, 0, MaxWorkers - 1);
+        var selected = new List<WorkTarget>(limit);
+        WorkTarget[] best = [];
+        string DeviceKey(WorkTarget target) => target.Gpu?.Id ?? target.Backend.ToString();
+
+        bool Find(long host)
+        {
+            if (selected.Count > best.Length) best = selected.ToArray();
+            if (best.Length == limit) return true;
+            var occupancy = selected.Prepend(writer).GroupBy(DeviceKey).ToDictionary(group => group.Key, group => group.Count());
+            foreach (var target in ranked.OrderBy(target => occupancy.GetValueOrDefault(DeviceKey(target))))
+            {
+                if (target.Backend == LocalBackend.Npu || target.HostBytes > host) continue;
+                if (target.Gpu is { } gpu)
+                {
+                    long reserved = selected.Where(other => other.Gpu?.Id == gpu.Id).Sum(other => other.DeviceBytes);
+                    if (target.DeviceBytes > freeDeviceBytes.GetValueOrDefault(gpu.Id) - reserved) continue;
+                }
+                selected.Add(target);
+                if (Find(host - target.HostBytes)) return true;
+                selected.RemoveAt(selected.Count - 1);
+            }
+            return false;
+        }
+
+        Find(freeHost);
+        return best;
     }
 
     [GeneratedRegex(@"\b(?<count>[\d,]{1,7})[ -]+(?<unit>words?|tokens?)\b",

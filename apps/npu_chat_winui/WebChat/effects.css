@@ -1,0 +1,43 @@
+/* Aurora and flowing waves are adapted from Inspira UI (MIT), whose originals
+   credit Aceternity UI. See InspiraUI-LICENSE.txt and SimplexNoise-LICENSE.txt. */
+#ambient.rich-effects .aurora-ribbons, #ambient.rich-effects .liquid-field,
+#ambient.rich-effects .effects-canvas { display: none; position: absolute; inset: 0; width: 100%; height: 100%; }
+:root:is([data-effect="aurora"], [data-effect="mesh"], [data-effect="blobs"]) #ambient.rich-effects > i { display: none; }
+:root:is([data-effect="dots"], [data-effect="waves"], [data-effect="boxes"]) #ambient.rich-effects { background: none; }
+:root[data-effect="dots"] #ambient.rich-effects::after { display: none; }
+:root:is([data-effect="dots"], [data-effect="waves"], [data-effect="boxes"]) #ambient.rich-effects .effects-canvas { display: block; }
+.effect-definitions { position: absolute; width: 0; height: 0; overflow: hidden; }
+:root[data-effect="aurora"] #ambient.rich-effects .aurora-ribbons {
+  display: block; inset: -10%; width: 120%; height: 120%; opacity: 0.65; filter: blur(10px);
+  --curtain: repeating-linear-gradient(100deg,#000 0%,#000 7%,transparent 10%,transparent 12%,#000 16%);
+  --ribbons: repeating-linear-gradient(100deg,var(--glow) 10%,#a5b4fc 15%,var(--mint) 20%,#ddd6fe 25%,#60a5fa 30%);
+  background-image: var(--curtain),var(--ribbons); background-size: 300%,200%; background-position: 50% 50%;
+  mask-image: radial-gradient(ellipse at 75% 10%,black 10%,transparent 80%);
+}
+.aurora-ribbons::after {
+  content: ""; position: absolute; inset: 0; background-image: var(--curtain),var(--ribbons);
+  background-size: 200%,100%; mix-blend-mode: difference; animation: aurora-ribbons 55s linear infinite;
+}
+:root[data-light="true"] .aurora-ribbons { --curtain: repeating-linear-gradient(100deg,#fff 0%,#fff 7%,transparent 10%,transparent 12%,#fff 16%) !important; filter: blur(10px) invert(1) saturate(1.3); }
+@keyframes aurora-ribbons { from { background-position: 50% 50%,50% 50%; } to { background-position: 350% 50%,350% 50%; } }
+:root:is([data-effect="mesh"], [data-effect="blobs"]) #ambient.rich-effects .liquid-field {
+  display: block; filter: url(#phoenix-liquid-blur) blur(28px); isolation: isolate;
+}
+.liquid-field b { position: absolute; width: 80%; height: 95%; left: 10%; top: 2%; mix-blend-mode: screen;
+  background: radial-gradient(circle, var(--glow) 0,transparent 55%); animation: liquid-vertical 28s ease-in-out infinite; }
+.liquid-field b:nth-child(2) { background: radial-gradient(circle,var(--mint),transparent 55%); transform-origin: calc(50% - 300px); animation: liquid-orbit 23s linear infinite reverse; }
+.liquid-field b:nth-child(3) { background: radial-gradient(circle,#b56aff,transparent 55%); transform-origin: calc(50% + 280px); animation: liquid-orbit 38s linear infinite; }
+.liquid-field b:nth-child(4) { background: radial-gradient(circle,var(--ember),transparent 55%); opacity: 0.7; animation: liquid-horizontal 35s ease-in-out infinite; }
+.liquid-field b:nth-child(5) { background: radial-gradient(circle,#3296f2,transparent 55%); transform-origin: calc(50% - 500px) calc(50% + 400px); animation: liquid-orbit 22s ease-in-out infinite; }
+:root[data-light="true"] .liquid-field b { mix-blend-mode: multiply; opacity: 0.55; }
+:root[data-effect="blobs"] .liquid-field b { width: 55%; height: 75%; background-size: 90%; }
+:root[data-effect="mesh"] .liquid-field { opacity: 0.7; }
+:root[data-effect="waves"] .effects-canvas { filter: blur(10px); }
+@keyframes liquid-vertical { 0%,100% { transform: translateY(-40%); } 50% { transform: translateY(40%); } }
+@keyframes liquid-horizontal { 0%,100% { transform: translate(-40%,-10%); } 50% { transform: translate(40%,10%); } }
+@keyframes liquid-orbit { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+html.scene, html.scene body { margin: 0; background: transparent; overflow: hidden; }
+html.scene #ambient { opacity: var(--ambient-strength,0.75); }
+@media (prefers-reduced-motion: reduce) { #ambient.rich-effects *, #ambient.rich-effects *::after { animation: none !important; } }
+:root[data-motion="off"] #ambient.rich-effects *, :root[data-motion="off"] #ambient.rich-effects *::after,
+:root[data-paused="true"] #ambient.rich-effects *, :root[data-paused="true"] #ambient.rich-effects *::after { animation-play-state: paused !important; }

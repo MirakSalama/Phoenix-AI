@@ -29,6 +29,56 @@ public sealed partial class MainWindow
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12
         });
+        var check = new Button { Content = "Test NPU" };
+        var result = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        check.Click += async (_, _) =>
+        {
+            if (phase is not (Phase.Ready or Phase.Failed) || activeLanProfile is not null || currentReply is not null)
+            {
+                result.Text = "Wait for the current turn to finish.";
+                return;
+            }
+            bool portable = File.Exists(Path.Combine(project, "phoenix-portable.release"));
+            if (portable && !File.Exists(Path.Combine(Environment.SystemDirectory, "xrt_coreutil.dll")))
+            {
+                result.Text = "AMD’s XRT driver is missing. Phoenix will use another available device.";
+                return;
+            }
+            if (!LocalEngine.HasNpuRuntime || !File.Exists(LocalEngine.WeightPath(project, LocalModel.Lfm230, LocalBackend.Npu)))
+            {
+                result.Text = !LocalEngine.HasNpuRuntime ? "The NPU runtime or compiled programs are missing."
+                    : "Install the LFM2.5 230M NPU model in Models, then try again.";
+                return;
+            }
+            check.IsEnabled = false;
+            try
+            {
+                await PauseWorkersForBenchmarkAsync();
+                var test = await ModelBenchmark.RunAsync(project,
+                    new(LocalModel.Lfm230, "LFM2.5 230M", "NPU", null, false, true),
+                    stage => result.Text = stage, closing.Token, quickNpuCheck: true);
+                result.Text = test.Error is null
+                    ? $"Passed on {test.Device} · first token {test.FirstTokenMs:F0} ms."
+                    : $"NPU test failed. {test.Error}";
+            }
+            catch (OperationCanceledException) when (closing.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                DiagnosticLog.Write("npu-test", error.ToString());
+                result.Text = "The NPU test could not finish. See the diagnostic log.";
+            }
+            finally
+            {
+                if (!closing.IsCancellationRequested)
+                {
+                    check.IsEnabled = true;
+                    SetPhase(Phase.Starting, "Restoring chat after NPU test…");
+                    StartBridge(voiceOnly: !LocalEngine.HasNpuRuntime);
+                }
+            }
+        };
+        panel.Children.Add(check);
+        panel.Children.Add(result);
         return (panel, async () =>
         {
             if (!modes.IsEnabled || activeLanProfile is not null || currentReply is not null ||
@@ -50,6 +100,7 @@ public sealed partial class MainWindow
     }
 
     private bool ShouldBoostNpu(WorkIntent intent, int promptTokens, int outputTokens, bool thinking) =>
+        modelEngine?.UsesCore != true &&
         workspace.NpuPower == NpuPowerPolicy.Auto && NpuPowerController.IsAvailable && NpuPowerController.IsPluggedIn &&
         WorkScheduler.NeedsNpuBoost(intent, promptTokens, outputTokens, thinking);
 
