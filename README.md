@@ -6,6 +6,15 @@
 
 [![CI on main](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml?query=branch%3Amain)
 
+## Ternary Bonsai on AMD XDNA 1
+
+In Windows chat, select Manual mode, NPU and a registered Bonsai model. The app reads the GGUF from the shared Bionic library. It leaves file ownership and updates to Bionic.
+
+Phoenix Core, Phoenix AI and Bionic returned identical token IDs on one shared prompt per model. Generation ranged from 5.50–5.55 tokens/s for 2B to 0.61 tokens/s for 27B. These are NPU-only text results with 16 compute tiles. This source update requires the matching checkpoints, runtime and compiled NPU programs.
+
+[Validation results](https://github.com/MirakSalama/phoenix-core/blob/main/Phoenix%20Core/qa/bonsai226/RESULTS.md) · [Bonsai experiments](https://github.com/MirakSalama/xdna-first-gen-is-alive#219) · [Replay the recurrent update](https://miraksalama.github.io/silicon-lab/#226)
+
+
 ## Phoenix Core 1.0 for desktop and terminal
 
 The Windows app and [terminal](apps/phoenix_terminal/) can use [Phoenix Core 1.0](https://github.com/MirakSalama/phoenix-core) for NPU text chat. The terminal can start a local worker on demand or use an explicitly configured gateway. The desktop keeps manual CPU and GPU choices. This source update is separate from the portable preview download.

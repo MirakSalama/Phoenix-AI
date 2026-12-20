@@ -54,7 +54,7 @@ internal static class ModelLibrary
     internal static bool IsKnown(LocalModel model) => IsBuiltIn(model) || Find(model) is not null;
     internal static bool IsVisible(LocalModel model) => IsBuiltIn(model)
         ? !manifest.Hidden.Contains(model) : Find(model) is { Hidden: false };
-    internal static LocalModel[] All() => [.. BuiltIns, .. manifest.Entries.Select(entry => (LocalModel)entry.Id)];
+    internal static LocalModel[] All() => [.. BuiltIns.Where(m => !LocalEngine.IsBonsai(m) || LocalEngine.CoreEnabled), .. manifest.Entries.Select(entry => (LocalModel)entry.Id)];
     internal static LocalModel[] Visible() => All().Where(IsVisible).ToArray();
     internal static string ImportPath(LocalModel model) => Path.Combine(root, "Imported", $"{(int)model}.gguf");
 

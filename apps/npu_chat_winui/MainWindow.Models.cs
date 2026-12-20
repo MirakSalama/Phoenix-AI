@@ -359,18 +359,18 @@ public sealed partial class MainWindow
                 bool builtIn = ModelLibrary.IsBuiltIn(model);
                 bool npuEngine = LocalEngine.SupportsNpu(model);
                 string? npu = npuEngine ? LocalEngine.WeightPath(project, model, LocalBackend.Npu) : null;
-                var paths = new[] { gguf, npu }.OfType<string>().Where(ModelLibrary.HasFile).ToArray();
+                var paths = new[] { gguf, npu }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Where(ModelLibrary.HasFile).ToArray();
                 long bytes = paths.Sum(path => ModelLibrary.ModelFile(path)?.Length ?? 0);
                 bool visible = ModelLibrary.IsVisible(model);
                 if (!builtIn && !visible && bytes == 0) continue;
                 bool selected = selectedModel == model;
                 bool verified = npuEngine && (model == LocalModel.Lfm230 && !LocalEngine.CoreEnabled ? npuAvailable : LocalEngine.IsVerified(project, model));
-                string source = ModelLibrary.Find(model)?.Source ?? (model == LocalModel.Gemma
+                string source = LocalEngine.IsBonsai(model) ? "Shared with Bionic · NPU text only · Manual chat" : ModelLibrary.Find(model)?.Source ?? (model == LocalModel.Gemma
                     ? "Optional · Select manually to use" : model == LocalModel.Qwen35 ? "Recommended for local tools" : "Built in");
                 var measured = saved?.Where(row => row.Model == model && row.DecodeRate > 0).MaxBy(row => row.DecodeRate);
                 string detail = (selected ? "Selected" : !visible ? "Hidden" : "In model picker") + " · " +
                     (bytes > 0 ? HuggingFaceModels.Size(bytes) : "Model file missing") +
-                    (verified ? " · Verified NPU" : " · CPU/GPU") +
+                    (LocalEngine.IsBonsai(model) ? (verified ? " · NPU" : " · NPU unavailable") : verified ? " · Verified NPU" : " · CPU/GPU") +
                     (measured is null || bytes <= 0 ? "" : $" · {measured.DecodeRate:0.#} tok/s on {measured.Device}");
                 var choose = ToolButton("\uE73E", "Use model");
                 choose.IsEnabled = (!selected || desktopWorkMode != WorkMode.Manual) && visible && ModelAvailable(model);
@@ -379,7 +379,7 @@ public sealed partial class MainWindow
                 var delete = ToolButton("\uE74D", "Delete files");
                 // The bundled NPU weights also serve the permanent gatekeeper and voice bridge.
                 string[] deletable = model == LocalModel.Lfm230 ? paths.Where(path => path == gguf).ToArray() : paths;
-                delete.IsEnabled = !selected && deletable.Length > 0 && !ModelLibrary.ReadOnly;
+                delete.IsEnabled = !LocalEngine.IsBonsai(model) && !selected && deletable.Length > 0 && !ModelLibrary.ReadOnly;
                 var card = new StackPanel { Spacing = 5, Children =
                     { ToolCard(ModelName(model), $"{detail}\n{source}") } };
                 foreach (var variant in ModelUpdates.Chat(project, model)) card.Children.Add(UpdateRow(variant));

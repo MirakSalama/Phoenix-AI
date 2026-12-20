@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace NpuChat;
 
-internal enum LocalModel { Lfm230, Lfm350, Lfm3, Gemma, Qwen35 }
+internal enum LocalModel { Lfm230, Lfm350, Lfm3, Gemma, Qwen35, Bonsai2, Bonsai4, Bonsai9, Bonsai27 }
 internal enum LocalBackend { Auto, Npu, Integrated, Discrete, Cpu }
 internal sealed record GpuDevice(string Id, string Name, bool Integrated, int FreeMiB);
 
@@ -106,6 +106,7 @@ internal sealed class LocalEngine
         this.onEvent = onEvent;
         this.onExit = onExit;
         bool gguf = gpu is not null || cpuOnly;
+        bool bonsai = IsBonsai(model);
         bool imported = !ModelLibrary.IsBuiltIn(model);
         if (!gguf && !SupportsNpu(model)) throw new InvalidOperationException("This model uses the CPU or GPU runner.");
         bool builtIn = model == LocalModel.Lfm230 && !gguf;
@@ -117,7 +118,7 @@ internal sealed class LocalEngine
             (imported ? $"imported-{(int)model}" : CheckpointName(model)) +
             (cpuOnly ? "-cpu" : gpu is not null ? $"-{gpu.Id}" : fusedScript is null ? "" : "-x8");
         string? python = gguf || voiceOnly ? LocalPython :
-            builtIn || fusedScript is not null ? originalPython : IronPython(project);
+            builtIn || bonsai || fusedScript is not null ? originalPython : IronPython(project);
         if (python is null || !File.Exists(python))
             throw new InvalidOperationException(builtIn ? "Open Run-NPU-Chat-WinUI.bat to load the local NPU runtime."
                 : "The IRON runtime has not been installed.");
@@ -146,7 +147,7 @@ internal sealed class LocalEngine
         if (!gguf && !voiceOnly && !string.IsNullOrWhiteSpace(coreHome))
         {
             string bridge = Path.Combine(coreHome, "winui.py");
-            if ((!builtIn && fusedScript is null) || !Path.IsPathFullyQualified(bridge) || !File.Exists(bridge))
+            if ((!builtIn && !bonsai && fusedScript is null) || !Path.IsPathFullyQualified(bridge) || !File.Exists(bridge))
                 throw new InvalidOperationException("Phoenix Core requires its local bridge and portable NPU runtime.");
             start.ArgumentList.Add(bridge);
             start.ArgumentList.Add(model switch
@@ -155,6 +156,7 @@ internal sealed class LocalEngine
                 LocalModel.Lfm350 => "350m",
                 LocalModel.Lfm3 => "lfm3",
                 LocalModel.Gemma => "gemma4",
+                _ when bonsai => CheckpointName(model),
                 _ => throw new InvalidOperationException("No Phoenix Core adapter for this model.")
             });
             UsesCore = true;
@@ -182,7 +184,7 @@ internal sealed class LocalEngine
             start.ArgumentList.Add("--context-limit");
             start.ArgumentList.Add(contextLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
-        if (!gguf && !builtIn && IsPortable(project))
+        if (!gguf && !builtIn && !bonsai && IsPortable(project))
             start.Environment["PHOENIX_NPU_PROGRAMS"] = PortablePrograms(project, model);
         if (!builtIn) start.Environment["NPU_CHAT_DIAGNOSTICS"] = "1";
         DiagnosticLog.Write(logSource, $"Starting worker using {python}");
@@ -245,6 +247,7 @@ internal sealed class LocalEngine
         LocalModel.Lfm350 => "lfm25-350m",
         LocalModel.Lfm3 => "lfm3-1.7b",
         LocalModel.Qwen35 => "qwen3.5-2b",
+        _ when IsBonsai(model) => model.ToString().ToLowerInvariant(),
         _ => throw new ArgumentOutOfRangeException(nameof(model))
     };
 
@@ -252,12 +255,23 @@ internal sealed class LocalEngine
         ?? Environment.GetEnvironmentVariable("NPU_CHAT_PYTHON");
 
     internal static bool HasNpuRuntime => File.Exists(Environment.GetEnvironmentVariable("NPU_CHAT_PYTHON"));
+    internal static bool IsBonsai(LocalModel model) =>
+        model is LocalModel.Bonsai2 or LocalModel.Bonsai4 or LocalModel.Bonsai9 or LocalModel.Bonsai27;
     internal static bool SupportsNpu(LocalModel model) =>
+        IsBonsai(model) && CoreEnabled ||
         model is LocalModel.Lfm230 or LocalModel.Lfm350 or LocalModel.Lfm3 or LocalModel.Gemma;
 
     internal static string GgufPath(string project, LocalModel model)
     {
         if (!ModelLibrary.IsBuiltIn(model)) return ModelLibrary.ImportPath(model);
+        if (IsBonsai(model))
+        {
+            if (CoreHome is not string core) return "";
+            string size = model.ToString()["Bonsai".Length..];
+            string stem = $"Ternary-Bonsai-{(size == "27" ? "2.5" : "2")}-{size}B";
+            return Path.GetFullPath(Path.Combine(core, "..", "..", "BionicData", "models", "prism-ml",
+                stem + (size == "27" ? "-GGUF" : "-gguf"), stem + "-PTQ1_0.gguf"));
+        }
         string gguf = model switch
         {
             LocalModel.Lfm230 => "LFM2.5-230M-Q4_K_M.gguf",
@@ -271,7 +285,7 @@ internal sealed class LocalEngine
     }
 
     internal static string WeightPath(string project, LocalModel model, LocalBackend backend) =>
-        backend == LocalBackend.Npu
+        backend == LocalBackend.Npu && !IsBonsai(model)
             ? Path.Combine(PortableRuntime.ModelRoot(project), CheckpointName(model), "model.safetensors")
             : GgufPath(project, model);
 
@@ -280,7 +294,7 @@ internal sealed class LocalEngine
             ?? throw new FileNotFoundException("Model weights are unavailable.", WeightPath(project, model, backend));
 
     internal static bool HasGpuModel(string project, LocalModel model) =>
-        File.Exists(LocalPython) &&
+        !IsBonsai(model) && File.Exists(LocalPython) &&
             File.Exists(Path.Combine(project, "cache", "llama-vulkan", "llama-server.exe")) &&
             ModelLibrary.HasFile(GgufPath(project, model));
 
@@ -324,6 +338,7 @@ internal sealed class LocalEngine
 
     internal static bool IsVerified(string project, LocalModel model)
     {
+        if (IsBonsai(model)) return CoreEnabled && HasNpuRuntime && ModelLibrary.HasFile(GgufPath(project, model));
         if (CoreEnabled && model == LocalModel.Lfm230)
             return HasNpuRuntime && ModelLibrary.HasFile(WeightPath(project, model, LocalBackend.Npu));
         if (FusedScript(project, model, Environment.GetEnvironmentVariable("NPU_CHAT_PYTHON")) is not null)

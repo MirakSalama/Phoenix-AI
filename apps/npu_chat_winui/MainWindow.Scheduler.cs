@@ -587,7 +587,7 @@ public sealed partial class MainWindow
         foreach (var model in mode == WorkMode.SameModel ? new[] { selectedModel } : Enum.GetValues<LocalModel>())
         {
             if (model == LocalModel.Lfm230 && pin == LocalBackend.Auto && mode is WorkMode.Smart or WorkMode.Parallel) continue;
-            if (model == LocalModel.Gemma && mode != WorkMode.SameModel &&
+            if ((model == LocalModel.Gemma || LocalEngine.IsBonsai(model)) && mode != WorkMode.SameModel &&
                 (mode != WorkMode.Manual || selectedModel != model)) continue;
             foreach (var backend in new[] { LocalBackend.Npu, LocalBackend.Integrated, LocalBackend.Discrete, LocalBackend.Cpu })
             {

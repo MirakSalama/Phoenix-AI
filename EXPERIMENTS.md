@@ -1,5 +1,9 @@
 # XDNA First Gen Is Alive
 
+**[Current research through 226](https://github.com/MirakSalama/xdna-first-gen-is-alive)** · [Ternary Bonsai 219–226](https://github.com/MirakSalama/xdna-first-gen-is-alive#219) · [Three-client benchmarks](https://github.com/MirakSalama/phoenix-core/blob/main/Phoenix%20Core/qa/bonsai226/RESULTS.md) · [Silicon Lab replay](https://miraksalama.github.io/silicon-lab/#226)
+
+The guide below preserves the first 167 experiments.
+
 **What can a first-generation AMD Ryzen AI NPU actually do?** A field guide to 167 numbered experiments on one Ryzen 5 8645HS laptop. Start with the measurements below, then jump to the experiment that tested your question.
 
 [Research home](https://github.com/MirakSalama/xdna-first-gen-is-alive) · [Phoenix AI](https://github.com/MirakSalama/Phoenix-AI) · [Phoenix XDNA 1 Runtime](https://github.com/MirakSalama/phoenix-xdna1-runtime)

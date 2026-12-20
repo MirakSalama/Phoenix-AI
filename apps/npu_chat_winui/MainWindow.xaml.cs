@@ -1138,6 +1138,8 @@ public sealed partial class MainWindow : Window
             LocalModel.Lfm3 => "LFM3 1.7B", 
             LocalModel.Gemma => "Gemma 4 E2B", 
             LocalModel.Qwen35 => "Qwen 3.5 2B",
+            LocalModel.Bonsai27 => "Bonsai 2.5 27B",
+            _ when LocalEngine.IsBonsai(model) => $"Bonsai 2 {model.ToString()[6..]}B",
             _ => "LFM2.5 230M", 
         };
     }

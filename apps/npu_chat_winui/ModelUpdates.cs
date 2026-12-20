@@ -21,6 +21,7 @@ internal static partial class ModelUpdates
 
     internal static Track[] Chat(string project, LocalModel model)
     {
+        if (LocalEngine.IsBonsai(model)) return []; // Shared files belong to Bionic.
         string gguf = LocalEngine.GgufPath(project, model);
         string key = $"chat:{(int)model}";
         if (ModelLibrary.Find(model) is { } imported)
