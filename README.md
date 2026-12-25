@@ -2,6 +2,14 @@
 
 [Personal website](https://miraksalama.github.io/) · [Project page](https://miraksalama.github.io/phoenix-ai/)
 
+## Research update · 25 December 2026
+
+The offline dictation check used a CPU frontend and decoder with a Phoenix NPU encoder. Under RTX load the median fell from 1.187 to 0.482 seconds at identical text on two fictional clips. Full desktop verification of the separate Core candidate remains open. No new runtime release or change to defaults.
+
+[Silicon Lab 227–237](https://miraksalama.github.io/silicon-lab/results.html) · [Windows XRT starter](https://github.com/MirakSalama/xdna-first-gen-is-alive/blob/main/results/234/RESULTS.md) · [Development QA](https://github.com/MirakSalama/xdna-first-gen-is-alive/blob/main/results/rc12.md) · [Credits and licenses](https://github.com/MirakSalama/xdna-first-gen-is-alive/blob/main/results/SOURCES.md)
+
+## Published runtime
+
 [Browse experiments 001-167](EXPERIMENTS.md) | [XDNA First Gen Is Alive research wiki](https://github.com/MirakSalama/xdna-first-gen-is-alive)
 
 [![CI on main](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MirakSalama/Phoenix-AI/actions/workflows/ci.yml?query=branch%3Amain)
