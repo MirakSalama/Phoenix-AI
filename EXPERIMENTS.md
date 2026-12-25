@@ -1,10 +1,12 @@
 # XDNA First Gen Is Alive
 
+[Experiments 242–243](https://miraksalama.github.io/silicon-lab/results.html#delivery) · In four matched rounds, a staged worker delivered Qwen text to the Phoenix AI client callback 22.4% sooner than RC12. Full replies finished 6.1% sooner. Qwen scored 5/8 on both builds. This headless test does not verify window rendering or change installed apps.
+
 [Experiments 238–241](https://miraksalama.github.io/silicon-lab/results.html#comparisons) measured faster INT4 streaming, 16-worker attention and two LFM3 projections. Offline dictation under RTX load fell from 1.467 to 0.721 seconds across four synthetic voices. Full-model throughput remains unverified. These tests change no runtime defaults.
 
-[Silicon Lab 227–241](https://miraksalama.github.io/silicon-lab/results.html) · [Windows XRT starter](https://github.com/MirakSalama/xdna-first-gen-is-alive/blob/main/results/234/RESULTS.md) · [Development QA](https://github.com/MirakSalama/xdna-first-gen-is-alive/blob/main/results/rc12.md) · [Credits and licenses](https://github.com/MirakSalama/xdna-first-gen-is-alive/blob/main/results/SOURCES.md)
+[Silicon Lab 227–243](https://miraksalama.github.io/silicon-lab/results.html) · [Windows XRT starter](https://github.com/MirakSalama/xdna-first-gen-is-alive/blob/main/results/234/RESULTS.md) · [Development QA](https://github.com/MirakSalama/xdna-first-gen-is-alive/blob/main/results/rc12.md) · [Credits and licenses](https://github.com/MirakSalama/xdna-first-gen-is-alive/blob/main/results/SOURCES.md)
 
-**[Research archive through 241](https://github.com/MirakSalama/xdna-first-gen-is-alive#227)** · [Ternary Bonsai 219–226](https://github.com/MirakSalama/xdna-first-gen-is-alive#219) · [Three-client benchmarks](https://github.com/MirakSalama/phoenix-core/blob/main/Phoenix%20Core/qa/bonsai226/RESULTS.md) · [Silicon Lab replay](https://miraksalama.github.io/silicon-lab/#226)
+**[Research archive through 243](https://github.com/MirakSalama/xdna-first-gen-is-alive#227)** · [Ternary Bonsai 219–226](https://github.com/MirakSalama/xdna-first-gen-is-alive#219) · [Three-client benchmarks](https://github.com/MirakSalama/phoenix-core/blob/main/Phoenix%20Core/qa/bonsai226/RESULTS.md) · [Silicon Lab replay](https://miraksalama.github.io/silicon-lab/#226)
 
 The guide below preserves the first 167 experiments.
 
